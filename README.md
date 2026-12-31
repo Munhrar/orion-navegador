@@ -64,6 +64,16 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 - Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
 - Android em `android/` (adiantado a pedido do Daniel): perfis ilimitados, minSdk 21, matriz de compatibilidade em `android/README.md`; APK pelo workflow Build Android. Sem gerenciador de senhas (Fase 2) e sem sincronização (pelo meio do próprio usuário) ainda.
 - Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
+## Novidades da v0.3.11
+
+- **Privacidade robusta por perfil**: bloquear cookies de terceiros, enviar “Não rastrear” (DNT), limpar cookies/cache/histórico ao fechar o perfil, limpar histórico/cache/cookies/tudo com confirmação, permissões de sites (câmera, localização, notificações, área de transferência, tela) em Perguntar/Bloquear, buscador à escolha e DNS seguro (DoH Cloudflare/Google/Quad9).
+- **Aparência de verdade**: tema escuro/claro/sistema, densidade confortável/compacta, tamanho da fonte da interface, mostrar/esconder a barra lateral, abas verticais e favoritos/recentes na nova guia.
+- **Ícones Orion em SVG nas Configurações**, sem emoji — Acessibilidade ganhou a pessoa em órbita da marca, no contexto do navegador.
+- **Sistema e desempenho útil**: dormir abas inativas em 5/10/30/60 min ou nunca, dormir agora, pré-carregar abas vizinhas, aceleração de hardware e atualização com estado e hora da última verificação.
+- **Extensões direto na página**: pesquisar na Chrome Web Store no perfil atual, abrir a loja, instalar por URL/ID ou arquivo e remover as instaladas, sem gaveta intermediária.
+- **Barra lateral com o ícone de cada serviço**: marca real do Merlin Driver e ícones fiéis do Orion PDF Edit e do Criador de Currículos, com o nome na dica ao passar o mouse.
+- **Código aberto e livre (MIT)**: criado por Daniel ([Munhrar](https://github.com/Munhrar)); use, copie, modifique e redistribua mantendo o aviso de licença.
+
 ## Novidades da v0.3.10
 
 - **Atalho na área de trabalho garantido**: o instalador NSIS apagava o atalho que ele mesmo acabava de criar (customInstall roda depois) e não recriava — agora recria sempre um único atalho do usuário (área de trabalho + menu Iniciar), e ao abrir o app confere de novo: nenhum → cria; duplicado público × usuário → fica um só; alvo antigo → atualiza para o exe atual.
@@ -174,7 +184,7 @@ Actions > **Lançar versão (Windows + Linux)** > Run workflow. Os testes rodam 
 
 ## Licença e créditos
 
-Projeto de Daniel (Munhrar), uso pessoal, sem licença de redistribuição — ver [LICENSE](LICENSE). Motor Chromium via castLabs Electron for Content Security, Widevine do Google, Electron/electron-builder (MIT). Conceitos inspirados em navegadores públicos, sem código, design ou marca copiados.
+Criado por **Daniel ([Munhrar](https://github.com/Munhrar))**. O Orion Navegador é **código aberto e livre**, sob a **licença MIT** — use, copie, modifique e redistribua mantendo o aviso de licença; ver [LICENSE](LICENSE). Repositório: [Munhrar/orion-navegador](https://github.com/Munhrar/orion-navegador). Motor Chromium via castLabs Electron for Content Security, Widevine do Google, Electron/electron-builder (MIT) — créditos de terceiros no fim do LICENSE. Conceitos inspirados em navegadores públicos, sem código, design ou marca copiados.
 
 
 ## Abas agrupáveis (desktop e Android)
