@@ -872,6 +872,20 @@ function registerIpc() {
 async function runSmoke() {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   try {
+    // Cabeçalho de navegador normal: perfis, abas (largura toda, sem
+    // scrollbar) e endereço em linhas separadas, nessa ordem.
+    const head = await win.webContents.executeJavaScript(
+      "(() => { const r = id => document.getElementById(id).getBoundingClientRect();"
+      + " const tabs = document.getElementById('tabs');"
+      + " const modelo = tabs.querySelector('.tab');"
+      + " for (let i = 0; modelo && i < 11; i++) tabs.append(modelo.cloneNode(true));"
+      + " const t = r('tabs'), row = r('tabs-row'), nav = r('nav-row'), prof = r('profiles-row');"
+      + " const primeira = tabs.querySelector('.tab').getBoundingClientRect();"
+      + " return { ordem: prof.bottom <= row.top + 1 && row.bottom <= nav.top + 1,"
+      + " largura: t.width, linha: row.width, semScroll: tabs.scrollWidth <= tabs.clientWidth + 1,"
+      + " abaMin: primeira.width, addDepois: r('add-tab').left >= t.right - 1 }; })()");
+    const headOk = head.ordem && head.semScroll && head.addDepois
+      && head.largura > head.linha * 0.6 && head.abaMin >= 70;
     openModalView('profile', {});
     await wait(800);
     const info = await modalView.webContents.executeJavaScript(
@@ -895,7 +909,8 @@ async function runSmoke() {
       + ' paineis=' + PANELS.map(x => x.id).join(',')
       + ' modal=' + (modalOk ? 'ok' : 'FALHOU ' + JSON.stringify({ info, mb, cw, ch }))
       + ' layout=' + (layoutOk ? 'ok' : 'FALHOU ' + JSON.stringify({ tb, cw }))
-      + ' ua=' + (uaOk ? 'ok' : 'FALHOU ' + ua));
+      + ' ua=' + (uaOk ? 'ok' : 'FALHOU ' + ua)
+      + ' cabecalho=' + (headOk ? 'ok' : 'FALHOU ' + JSON.stringify(head)));
   } catch (e) {
     console.log('ORION_SMOKE_FALHOU ' + String(e && e.message || e));
   }
