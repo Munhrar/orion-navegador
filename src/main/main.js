@@ -7,14 +7,15 @@ const http = require('http');
 const { Store, normalizeUrl, duplicateProfileCleanup, isProfileEmpty } = require('./store');
 const { isTrackerUrl, parseExtensionId, detectStoreExtension, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard,
   isMuseUrl, chooseAvatarCandidate, AVATAR_PROBE_SCRIPT, computeLayout,
-  chromeUserAgent, chromeClientHints, chromeMajor, desktopShortcutPlan } = require('./lib');
+  chromeUserAgent, chromeClientHints, chromeMajor, desktopShortcutPlan,
+  isThirdPartyRequest, secureDnsConfig, webStoreSearchUrl } = require('./lib');
 const { PANELS } = require('./panels');
 const { checkForUpdate, downloadUpdate, verifyInstaller, installKind, decideAutoUpdate, launchInstaller, CHECK_INTERVAL_MS, POSTPONE_MS } = require('./updater');
 
 const ROOT = path.join(__dirname, '..', '..');
 const SIDEBAR_W = 44; // barra lateral estreita estilo Brave, ícones no topo
 const PANEL_W = 420;
-const DORMANT_MS = 10 * 60 * 1000;
+const DORMANT_MS = 10 * 60 * 1000; // padrão; Configurações > Sistema muda (0 = nunca)
 let win = null, store = null;
 const windows = new Set();
 let chromeH = 102, contentLeft = SIDEBAR_W, openPanelId = null, openDrawerId = null, updateInfo = null, findResult = null, findOpen = false;
@@ -43,14 +44,25 @@ try { app.userAgentFallback = CHROME_UA; } catch { /* sessão/aba abaixo cobrem 
 function applyChromeIdentity(ses) {
   try { ses.setUserAgent(CHROME_UA); } catch { /* motor antigo: segue com o padrão */ }
 }
-function alignClientHints(ses) {
-  // Só substitui Sec-CH-UA* que o motor já enviaria, para não contradizer o UA.
+function alignClientHints(ses, profile) {
+  // Um listener só por sessão: Client Hints alinhados ao UA + privacidade
+  // do perfil (Não rastrear e cookies de terceiros), lida fresca a cada
+  // pedido para valer na hora ao mudar nas Configurações.
   ses.webRequest.onBeforeSendHeaders((details, cb) => {
     const headers = { ...details.requestHeaders };
     for (const key of Object.keys(headers)) {
       const hint = CHROME_HINTS[key.toLowerCase()];
       if (hint) headers[key] = hint;
     }
+    const p = profile && store ? store.profile(profile.id) : null;
+    const priv = p && p.privacy;
+    if (priv && priv.doNotTrack) headers.DNT = '1';
+    // Cookie de terceiro não sai: sub-recurso/iframe de outro domínio sem
+    // o cabeçalho Cookie. Navegação principal nunca é tocada (login/redirect).
+    if (priv && priv.blockThirdPartyCookies && details.resourceType !== 'mainFrame'
+        && isThirdPartyRequest(details.referrer, details.url))
+      for (const key of Object.keys(headers))
+        if (key.toLowerCase() === 'cookie') delete headers[key];
     cb({ requestHeaders: headers });
   });
 }
@@ -60,10 +72,13 @@ function configureSession(profile) {
   applyChromeIdentity(ses); // antes de qualquer carga da sessão, toda vez
   if (configured.has(profile.id)) return;
   configured.add(profile.id);
-  alignClientHints(ses);
+  alignClientHints(ses, profile);
   const askable = new Set(['media', 'geolocation', 'notifications', 'clipboard-read', 'display-capture']);
   ses.setPermissionRequestHandler((wc, permission, cb, details) => {
     if (!askable.has(permission)) return cb(false);
+    const cur = store.profile(profile.id);
+    if (cur && cur.privacy && cur.privacy.permissions
+        && cur.privacy.permissions[permission] === 'deny') return cb(false);
     let origin = 'este site';
     try { origin = new URL(details.requestingUrl || wc.getURL()).origin; } catch {}
     const names = { media: 'câmera/microfone', geolocation: 'sua localização',
@@ -80,6 +95,18 @@ function configureSession(profile) {
   ses.webRequest.onBeforeRequest((details, cb) => {
     const p = store.profile(profile.id);
     cb({ cancel: !!(p && p.trackerBlocking && isTrackerUrl(details.url)) });
+  });
+  // Cookie de terceiro não entra: Set-Cookie de sub-recurso/iframe de outro
+  // domínio é removido quando o perfil pede (Configurações > Privacidade).
+  ses.webRequest.onHeadersReceived((details, cb) => {
+    const p = store.profile(profile.id);
+    const headers = { ...(details.responseHeaders || {}) };
+    if (p && p.privacy && p.privacy.blockThirdPartyCookies
+        && details.resourceType !== 'mainFrame'
+        && isThirdPartyRequest(details.referrer, details.url))
+      for (const key of Object.keys(headers))
+        if (key.toLowerCase() === 'set-cookie') delete headers[key];
+    cb({ responseHeaders: headers });
   });
   ses.on('will-download', (_e, item) => startDownload(profile, item));
   // Extensões já instaladas neste perfil.
@@ -155,10 +182,11 @@ function publicState() {
     bookmarks: p.bookmarks, history: p.history.slice(0, 100),
     downloads: store.state.downloads.slice(0, 50).map(({ path: _p, ...d }) => d),
     extensions: p.extensions.map(({ path: _p, ...e }) => e), trackerBlocking: p.trackerBlocking,
+    privacy: p.privacy, autoUpdate: store.state.update.autoUpdate !== false,
     // Página de extensão da loja na aba ativa: permite instalar direto.
     storeExtension: (() => { const d = tab && detectStoreExtension(tab.url);
       return d ? { ...d, installed: p.extensions.some(e => e.id === d.id) } : null; })(),
-    panels: PANELS.map(x => ({ id: x.id, name: x.name, icon: x.icon, kind: x.kind, note: x.note })),
+    panels: PANELS.map(x => ({ id: x.id, name: x.name, kind: x.kind, note: x.note })),
     openPanelId, openDrawerId, openSettings: modalKind === 'settings', findResult,
     duplicateCleanup: duplicateProfileCleanup(store.state.profiles),
   };
@@ -308,11 +336,17 @@ function openModalView(kind, params) {
   layout(); scheduleLayout();
 }
 
+function newTabData(profile) {
+  const st = store.state.settings;
+  return { profile: profile.name, color: profile.color,
+    bookmarks: profile.bookmarks.slice(0, 12), history: profile.history.slice(0, 8),
+    theme: st.theme, searchEngine: st.searchEngine,
+    showBookmarks: st.newTabBookmarks !== false, showRecents: st.newTabRecents !== false };
+}
 function loadTabUrl(wc, profile, tab) {
   if (!tab.url || tab.url === 'about:blank') {
     wc.loadFile(newTabFile()).then(() => {
-      const data = JSON.stringify({ profile: profile.name, color: profile.color,
-        bookmarks: profile.bookmarks.slice(0, 12), history: profile.history.slice(0, 8) });
+      const data = JSON.stringify(newTabData(profile));
       wc.executeJavaScript(`window.__orionNewTab && window.__orionNewTab(${data})`).catch(() => {});
     }).catch(() => {});
   } else {
@@ -381,9 +415,7 @@ function ensureView(profile, tab) {
     if (/newtab\.html/.test(wc.getURL())) {
       const f = store.findTab(tab.id);
       if (f) wc.executeJavaScript('window.__orionNewTab && window.__orionNewTab('
-        + JSON.stringify({ profile: f.profile.name, color: f.profile.color,
-          bookmarks: f.profile.bookmarks.slice(0, 12), history: f.profile.history.slice(0, 8) })
-        + ')').catch(() => {});
+        + JSON.stringify(newTabData(f.profile)) + ')').catch(() => {});
     }
   });
   wc.on('did-fail-load', (_e, code, desc, validatedURL, isMainFrame) => {
@@ -466,6 +498,14 @@ function activateTab(profileId, tabId) {
   store.setActiveTab(found.profile.id, found.tab.id);
   store.updateTab(found.profile.id, found.tab.id, { lastActiveAt: Date.now() });
   ensureView(found.profile, found.tab);
+  // Pré-carregar vizinhas (opcional, gasta memória): as abas ao lado já
+  // carregam escondidas e trocam na hora ao clicar.
+  if (store.state.settings.preloadNeighbors) {
+    const open = store.openTabs();
+    const i = open.findIndex(x => x.tab.id === found.tab.id);
+    for (const n of [open[i - 1], open[i + 1]])
+      if (n && !views.has(n.tab.id)) { try { ensureView(n.profile, n.tab); } catch {} }
+  }
   layout(); pushState();
 }
 function discardView(tabId) {
@@ -500,15 +540,20 @@ function activeView() {
 // Abas dormentes: descarta a view de abas inativas há muito tempo (RAM),
 // de qualquer perfil — abas de outros perfis abertas ao lado continuam vivas
 // até dormirem; a ativa e as fixadas nunca dormem.
-function sweepDormant() {
+function sweepDormant(force) {
   const now = Date.now();
   const active = globalActiveTab();
+  const minutes = store.state.settings.sleepMinutes;
+  const idleMs = force ? 0 : (minutes === 0 ? Infinity : (minutes || 10) * 60 * 1000);
+  let slept = 0;
   for (const { tab } of store.openTabs())
-    if (views.has(tab.id) && !tab.pinned && !views.get(tab.id).webContents.isCurrentlyAudible() && shouldDiscard(tab, active ? active.tab.id : null, now, DORMANT_MS))
-      discardView(tab.id);
+    if (views.has(tab.id) && !tab.pinned && !views.get(tab.id).webContents.isCurrentlyAudible() && shouldDiscard(tab, active ? active.tab.id : null, now, idleMs)) {
+      discardView(tab.id); slept++;
+    }
   // Avatar do Muse pode trocar ao mudar de conversa: reconfere as abas do Muse abertas.
   for (const { tab } of store.openTabs()) if (views.has(tab.id)) probeAvatar(tab);
   layout(); pushState();
+  return slept;
 }
 
 // Painel local (Merlin): sonda antes de carregar; sem resposta, tela Orion
@@ -574,7 +619,7 @@ function openPanel(panelId) {
       if (/^https?:/i.test(url)) { const p = globalActiveTab().profile; const t = store.addTab(p.id, url); activateTab(p.id, t.id); }
       return { action: 'deny' };
     });
-    if (panel.kind === 'reserved') view.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'panel-reserved.html'), { query: { name: panel.name, icon: panel.icon } }).catch(() => {});
+    if (panel.kind === 'reserved') view.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'panel-reserved.html'), { query: { name: panel.name } }).catch(() => {});
     else if (panel.kind === 'file') view.webContents.loadFile(path.join(ROOT, panel.file)).catch(() => showPanelOffline(panel, view));
     else loadPanelUrl(panel, view);
   }
@@ -666,7 +711,10 @@ async function runUpdateCycle(manual) {
   updateCycleRunning = true;
   try {
     consumeUpdateResult();
+    updateInfo = { ...(updateInfo || {}), state: 'checking', checkedAt: Date.now() };
+    pushState();
     const info = await checkForUpdate(app.getVersion(), null, process.platform, currentInstallKind());
+    info.checkedAt = Date.now();
     updateInfo = info; buildMenu(); pushState();
     if (!info.available) return updateInfo;
     const u = store.state.update;
@@ -735,14 +783,20 @@ async function promptAndInstall(info) {
   setTimeout(() => app.quit(), 400);
   return updateInfo;
 }
+const CREATOR_URL = 'https://github.com/Munhrar';
+const REPO_URL = 'https://github.com/Munhrar/orion-navegador';
 function showAbout() {
   dialog.showMessageBox(win, { type: 'info', title: 'Sobre o Orion Navegador',
     message: 'Orion Navegador v' + app.getVersion(),
-    detail: 'Navegador com perfis ilimitados e isolados e painéis Orion integrados.\n'
+    detail: 'Criado por Daniel (Munhrar).\n'
+      + 'Código aberto e livre, sob a licença MIT — use, copie, modifique e redistribua.\n'
+      + 'Navegador com perfis ilimitados e isolados e painéis Orion integrados.\n'
       + 'Motor Chromium (Electron' + (electron.components ? ' castLabs ECS, com Widevine' : '') + ').\n'
       + (updateInfo && updateInfo.available ? 'Nova versão disponível: ' + updateInfo.latest + '.'
         : 'Você está na versão mais recente conhecida.'),
-    buttons: ['OK'] });
+    buttons: ['OK', 'GitHub do criador', 'Repositório'] })
+    .then(r => { if (r.response === 1) shell.openExternal(CREATOR_URL);
+      else if (r.response === 2) shell.openExternal(REPO_URL); }).catch(() => {});
 }
 
 
@@ -888,6 +942,10 @@ function profileContextMenu(profileId) {
     { label: 'Limpar histórico deste perfil', click: () => { store.clearHistory(p.id); pushState(); } },
   ]).popup({ window: win });
 }
+// Limpeza com prazo: nunca segura a interface em arquivo travado (Windows).
+const comPrazo = (promessa, ms) => Promise.race([
+  Promise.resolve(promessa).catch(() => {}),
+  new Promise(r => setTimeout(r, ms))]);
 // Fechar perfil: descarta as views e sai da barra; sessão/login/dados
 // ficam intactos para reabrir depois. NÃO é excluir.
 async function closeProfileFully(pid) {
@@ -904,6 +962,14 @@ async function closeProfileFully(pid) {
   if (splitTabId && tabIds.includes(splitTabId)) splitTabId = null;
   if (!store.closeProfile(pid)) return false;
   for (const id of tabIds) discardView(id);
+  // Limpar ao fechar o perfil (opcional): cookies/cache/histórico saem e o
+  // login deste perfil cai — só com a opção ligada nas Configurações.
+  if (p.privacy && p.privacy.clearOnProfileClose) {
+    store.clearHistory(pid);
+    const ses = session.fromPartition(partitionOf(pid));
+    await comPrazo(ses.clearCache(), 2000);
+    await comPrazo(ses.clearStorageData(), 2000);
+  }
   const next = store.openTabs()[0];
   if (next) activateTab(next.profile.id, next.tab.id);
   else if (quitIfNoOpenTabs()) return true;
@@ -918,9 +984,6 @@ async function deleteProfileFully(pid) {
   // Limpeza com prazo: clearStorageData/rm em arquivo travado (Windows)
   // pendurava a exclusão e o modal nunca fechava — tela travada. Estado já
   // mudou acima; a limpeza roda com timeout e nunca segura a interface.
-  const comPrazo = (promessa, ms) => Promise.race([
-    Promise.resolve(promessa).catch(() => {}),
-    new Promise(r => setTimeout(r, ms))]);
   try {
     const ses = session.fromPartition(partitionOf(pid));
     await comPrazo(ses.clearStorageData(), 2000);
@@ -1013,7 +1076,7 @@ function registerIpc() {
   on('state:get', () => publicState());
   on('ui:chrome-height', ({ height, left }) => {
     chromeH = Math.min(600, Math.max(60, Number(height) || 102));
-    contentLeft = Math.min(420, Math.max(SIDEBAR_W, Number(left) || SIDEBAR_W));
+    contentLeft = Math.min(420, Math.max(0, Number(left) || 0));
     layout(); return publicState(); });
   on('profile:name-check', ({ name, id }) => store.profileNameCheck(str(name, 40) || 'Perfil', str(id, 64) || null));
   const profileAddRequests = new Map();
@@ -1059,6 +1122,40 @@ function registerIpc() {
     pushState(); return publicState(); });
   on('profile:set', ({ id }) => { const p = store.profile(str(id, 64)); if (p) activateTab(p.id, p.activeTabId); return publicState(); });
   on('profile:tracker', ({ on: enabled }) => { store.setTrackerBlocking(globalActiveTab().profile.id, !!enabled); pushState(); return publicState(); });
+  on('settings:update', (patch) => {
+    const before = store.state.settings;
+    store.setSettings(patch);
+    const after = store.state.settings;
+    if (before.secureDnsMode !== after.secureDnsMode
+        || before.secureDnsProvider !== after.secureDnsProvider) applySecureDns();
+    buildMenu(); layout(); pushState(); return publicState(); });
+  on('profile:privacy', (patch) => {
+    store.setPrivacy(globalActiveTab().profile.id, patch);
+    pushState(); return publicState(); });
+  on('privacy:clear', async ({ kind }) => {
+    const p = globalActiveTab().profile;
+    const ses = session.fromPartition(partitionOf(p.id));
+    const k = str(kind, 16);
+    if (k === 'history' || k === 'all') store.clearHistory(p.id);
+    if (k === 'cache' || k === 'all') await comPrazo(ses.clearCache(), 5000);
+    if (k === 'cookies' || k === 'all')
+      await comPrazo(ses.clearStorageData({ storages: ['cookies', 'localstorage',
+        'indexdb', 'websql', 'serviceworkers', 'cachestorage', 'shadercache'] }), 5000);
+    pushState(); return publicState(); });
+  on('update:auto', ({ on: enabled }) => { store.setUpdate({ autoUpdate: !!enabled });
+    pushState(); return publicState(); });
+  on('system:sleep-now', () => { const slept = sweepDormant(true);
+    return { ...publicState(), slept }; });
+  on('ext:search-store', ({ query }) => {
+    const p = globalActiveTab().profile;
+    const t = store.addTab(p.id, webStoreSearchUrl(str(query, 200)));
+    activateTab(p.id, t.id); pushState(); return publicState(); });
+  on('app:open-link', ({ kind }) => {
+    const links = { creator: CREATOR_URL, repo: REPO_URL,
+      releases: REPO_URL + '/releases', license: REPO_URL + '/blob/main/LICENSE' };
+    const url = links[str(kind, 16)];
+    if (url) shell.openExternal(url).catch(() => {});
+    return publicState(); });
   on('tab:add', ({ profileId }) => {
     const p = store.profile(str(profileId, 64)) || globalActiveTab().profile;
     const t = store.addTab(p.id); activateTab(p.id, t.id); return publicState(); });
@@ -1066,7 +1163,7 @@ function registerIpc() {
   on('tab:set', ({ tabId }) => { activateTab(null, str(tabId, 64)); return publicState(); });
   on('nav:go', ({ input }) => {
     const { profile: p, tab } = globalActiveTab();
-    const url = normalizeUrl(str(input, 4096));
+    const url = normalizeUrl(str(input, 4096), store.state.settings.searchEngine);
     store.updateTab(p.id, tab.id, { url });
     loadTabUrl(activeView().webContents, p, { ...tab, url });
     return publicState();
@@ -1366,11 +1463,26 @@ async function offerTaskbarPin() {
       { version: app.getVersion(), dismissedForever: true })); } catch {}
   }
 }
+let startupApplied = false;
+function ensureStore() {
+  if (!store) store = new Store(path.join(app.getPath('userData'), 'estado.json'));
+  return store;
+}
+// DNS seguro (DoH) das Configurações; aplicado na abertura e ao mudar
+// (se o motor só aceitar na abertura, vale na próxima — a tela avisa).
+function applySecureDns() {
+  try {
+    if (!app.configureHostResolver) return false;
+    const st = ensureStore().state.settings;
+    app.configureHostResolver(secureDnsConfig(st.secureDnsMode, st.secureDnsProvider));
+    return true;
+  } catch { return false; }
+}
 function createWindow() {
   // Nova janela de verdade: compartilha perfis/abas; a view da aba ativa
   // acompanha a janela focada (layout move a view para ela).
-  if (!store) { store = new Store(path.join(app.getPath('userData'), 'estado.json'));
-    store.applyStartup(); } // "Ao inicializar": nova guia / sessão / sites
+  ensureStore();
+  if (!startupApplied) { startupApplied = true; store.applyStartup(); }
   const w = new BrowserWindow({
     width: 1280, height: 820, minWidth: 760, minHeight: 480,
     title: 'Orion Navegador',
@@ -1409,6 +1521,13 @@ function createWindow() {
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
+// Aceleração de hardware e DNS seguro valem desde a abertura: lê o estado
+// antes do ready (só arquivo local, sem janela).
+try {
+  const st = ensureStore().state.settings;
+  if (st.hardwareAcceleration === false) app.disableHardwareAcceleration();
+  applySecureDns();
+} catch { /* padrão do motor */ }
 app.on('second-instance', () => {
   const w = [...windows].find(x => !x.isDestroyed());
   if (w) { if (w.isMinimized()) w.restore(); w.focus(); }

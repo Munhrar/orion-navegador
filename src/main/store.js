@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { sanitizeIconUrl } = require('./lib');
+const { sanitizeIconUrl, searchUrl } = require('./lib');
 
 const COLORS = ['#8b5cf6', '#f97316', '#06b6d4', '#22c55e', '#ec4899', '#eab308', '#3b82f6', '#ef4444'];
 const HOME = 'about:blank';
@@ -83,6 +83,43 @@ function cleanStartupUrls(urls) {
     .map(u => normalizeUrl(u.slice(0, 4096)))
     .filter(u => /^https?:/i.test(u) && !/duckduckgo\.com\/\?q=/.test(u)))].slice(0, 20);
 }
+const PERMISSION_KEYS = ['media', 'geolocation', 'notifications', 'clipboard-read', 'display-capture'];
+function defaultPrivacy() {
+  return { blockThirdPartyCookies: false, doNotTrack: false, clearOnProfileClose: false,
+    permissions: Object.fromEntries(PERMISSION_KEYS.map(k => [k, 'ask'])) };
+}
+function cleanPrivacy(raw) {
+  const d = defaultPrivacy();
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const perms = r.permissions && typeof r.permissions === 'object' ? r.permissions : {};
+  return { blockThirdPartyCookies: !!r.blockThirdPartyCookies, doNotTrack: !!r.doNotTrack,
+    clearOnProfileClose: !!r.clearOnProfileClose,
+    permissions: Object.fromEntries(PERMISSION_KEYS.map(k =>
+      [k, perms[k] === 'deny' ? 'deny' : 'ask'])) };
+}
+// Configurações globais validadas: valor fora da lista volta ao padrão,
+// nunca quebra a abertura nem finge opção que não existe.
+function cleanSettings(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const pick = (v, list, dflt) => list.includes(v) ? v : dflt;
+  return {
+    verticalTabs: !!r.verticalTabs,
+    startup: pick(r.startup, ['newtab', 'session', 'custom'], 'session'),
+    startupUrls: cleanStartupUrls(r.startupUrls),
+    theme: pick(r.theme, ['dark', 'light', 'system'], 'dark'),
+    density: pick(r.density, ['comfortable', 'compact'], 'comfortable'),
+    fontScale: pick(Number(r.fontScale), [90, 100, 110, 125], 100),
+    showSidebar: r.showSidebar !== false,
+    newTabBookmarks: r.newTabBookmarks !== false,
+    newTabRecents: r.newTabRecents !== false,
+    searchEngine: pick(r.searchEngine, ['duckduckgo', 'google', 'bing', 'brave'], 'duckduckgo'),
+    secureDnsMode: pick(r.secureDnsMode, ['off', 'automatic', 'secure'], 'automatic'),
+    secureDnsProvider: pick(r.secureDnsProvider, ['cloudflare', 'google', 'quad9'], 'cloudflare'),
+    sleepMinutes: pick(Number(r.sleepMinutes), [0, 5, 10, 30, 60], 10),
+    hardwareAcceleration: r.hardwareAcceleration !== false,
+    preloadNeighbors: !!r.preloadNeighbors,
+  };
+}
 function makeProfile(name, color) {
   const id = newId();
   const tab = makeTab(HOME, id);
@@ -93,12 +130,12 @@ function makeProfile(name, color) {
     createdAt: Date.now(),
     tabs: [tab],
     activeTabId: tab.id,
-    bookmarks: [], history: [], extensions: [], trackerBlocking: true, groups: [], open: true,
+    bookmarks: [], history: [], extensions: [], trackerBlocking: true, privacy: defaultPrivacy(), groups: [], open: true,
   };
 }
 function defaultState() {
   const p = makeProfile('Principal', COLORS[0]);
-  return { version: 4, profiles: [p], activeProfileId: p.id, tabOrder: [p.tabs[0].id], downloads: [], settings: { verticalTabs: false, startup: 'session', startupUrls: [] }, update: { autoUpdate: true, postponedUntil: 0, failedVersion: '', failedAt: 0 } };
+  return { version: 4, profiles: [p], activeProfileId: p.id, tabOrder: [p.tabs[0].id], downloads: [], settings: cleanSettings({}), update: { autoUpdate: true, postponedUntil: 0, failedVersion: '', failedAt: 0 } };
 }
 function sanitize(state) {
   if (!state || !Array.isArray(state.profiles) || !state.profiles.length) return defaultState();
@@ -126,6 +163,7 @@ function sanitize(state) {
     p.history = list(p.history, 1000).filter(h => h && /^https?:/i.test(String(h.url || ''))).map(h => ({ url: String(h.url).slice(0,4096), title: String(h.title||h.url).slice(0,200), at: Number(h.at)||0 }));
     p.extensions = list(p.extensions, 100).filter(e => e && e.id && e.path).map(e => ({ id:String(e.id).slice(0,64), name:String(e.name||e.id).slice(0,120), version:String(e.version||'').slice(0,30), path:String(e.path).slice(0,1024), source:String(e.source||'local').slice(0,30) }));
     p.trackerBlocking = p.trackerBlocking !== false;
+    p.privacy = cleanPrivacy(p.privacy);
     const gseen = new Set();
     p.groups = (Array.isArray(p.groups) ? p.groups : [])
       .filter(g => g && g.id && !gseen.has(g.id) && gseen.add(g.id)).slice(0, 500)
@@ -163,11 +201,7 @@ function sanitize(state) {
   const u = state.update && typeof state.update === 'object' ? state.update : {};
   state.update = { autoUpdate: u.autoUpdate !== false, postponedUntil: Number(u.postponedUntil)||0,
     failedVersion: String(u.failedVersion||'').slice(0,30), failedAt: Number(u.failedAt)||0 };
-  const st = state.settings && typeof state.settings === 'object' ? state.settings : {};
-  const startupUrls = cleanStartupUrls(st.startupUrls);
-  state.settings = { verticalTabs: !!st.verticalTabs,
-    startup: ['newtab', 'session', 'custom'].includes(st.startup) ? st.startup : 'session',
-    startupUrls };
+  state.settings = cleanSettings(state.settings);
   state.version = 4;
   return state;
 }
@@ -515,6 +549,19 @@ class Store {
   }
   clearHistory(profileId) { const p=this.profile(profileId); if(p){p.history=[];this.save();} }
   setTrackerBlocking(profileId, on) { const p=this.profile(profileId); if(p){p.trackerBlocking=!!on;this.save();} }
+  setPrivacy(profileId, patch) {
+    const p = this.profile(profileId); if (!p) return null;
+    const cur = cleanPrivacy(p.privacy);
+    const next = { ...cur, ...(patch && typeof patch === 'object' ? patch : {}),
+      permissions: { ...cur.permissions,
+        ...((patch && patch.permissions) || {}) } };
+    p.privacy = cleanPrivacy(next); this.save(); return p.privacy;
+  }
+  setSettings(patch) {
+    this.state.settings = cleanSettings({ ...this.state.settings,
+      ...(patch && typeof patch === 'object' ? patch : {}) });
+    this.save(); return this.state.settings;
+  }
   addExtension(profileId, ext) {
     const p=this.profile(profileId); if(!p) return;
     p.extensions = p.extensions.filter(e => e.id !== ext.id); p.extensions.push(ext); this.save();
@@ -527,7 +574,7 @@ class Store {
 }
 
 // Texto digitado -> URL ou busca.
-function normalizeUrl(input) {
+function normalizeUrl(input, searchEngine) {
   const s = String(input || '').trim();
   if (!s) return HOME;
   if (/^https?:/i.test(s)) return s;
@@ -535,9 +582,9 @@ function normalizeUrl(input) {
   if (!/\s/.test(s) && /^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:\d+)?(\/\S*)?$/i.test(s))
     return 'http://' + s;
   if (!/\s/.test(s) && /^[^\s]+\.[^\s]{2,}(\/\S*)?$/.test(s)) return 'https://' + s;
-  return 'https://duckduckgo.com/?q=' + encodeURIComponent(s);
+  return searchUrl(searchEngine, s);
 }
 
-module.exports = { Store, defaultState, sanitize, makeProfile, makeTab, makeGroup, normalizeUrl,
+module.exports = { Store, defaultState, sanitize, makeProfile, makeTab, makeGroup, normalizeUrl, cleanSettings, cleanPrivacy, defaultPrivacy, PERMISSION_KEYS,
   isProfileEmpty, duplicateProfileCleanup,
   cleanProfileName, uniqueProfileName, dedupeProfileNames, COLORS, HOME };
