@@ -180,11 +180,11 @@ check('atualização: decisão nova/antiga, adiar, falha, desligada', () => {
 });
 check('atualização: asset por plataforma, sha256 e script seguro', () => {
   const assets = [
-    { name: 'Orion-Setup-0.3.0.exe', browser_download_url: 'u1', digest: 'sha256:' + 'a'.repeat(64) },
-    { name: 'Orion-0.3.0.AppImage', browser_download_url: 'u2' },
+    { name: 'OrionNavegador-Setup-0.3.0.exe', browser_download_url: 'u1', digest: 'sha256:' + 'a'.repeat(64) },
+    { name: 'OrionNavegador-0.3.0.AppImage', browser_download_url: 'u2' },
   ];
-  assert.equal(pickAsset(assets, 'win32').name.endsWith('.exe'), true);
-  assert.equal(pickAsset(assets, 'linux').name.endsWith('.AppImage'), true);
+  assert.equal(pickAsset(assets, 'win32', '0.3.0', 'nsis').name.endsWith('.exe'), true);
+  assert.equal(pickAsset(assets, 'linux', '0.3.0', 'appimage').name.endsWith('.AppImage'), true);
   assert.equal(assetSha256(assets[0]), 'a'.repeat(64));
   const win = buildInstallScript({ platform: 'win32', installer: 'C:\\tmp\\Orion-Setup.exe', exePath: 'C:\\Orion\\Orion.exe', pid: 123 });
   assert.ok(win.includes('/S') && win.includes('Get-Process -Id 123'));
@@ -468,7 +468,7 @@ check('modal de perfil: view no topo, claro, cancelar/concluir restaura', () => 
   assert.ok(main.includes('function closeModalView()'), 'fechar remove a view');
   assert.ok(main.includes("on('ui:close-modal'"), 'IPC de fechar');
   assert.ok(preload.includes('openProfileModal'), 'ponte do modal');
-  assert.ok(app.includes('window.orion.openProfileModal(profile ? profile.id : null)'),
+  assert.ok(app.includes('window.orion.openProfileModal(profile ? profile.id : null, action)'),
     '+ Perfil abre o modal do topo, não o escondido atrás da página');
   assert.ok(app.includes("if (modalMode) window.orion.closeModal()"),
     'cancelar/concluir fecha e restaura');
@@ -489,7 +489,7 @@ check('cabeçalho: perfis, abas em largura toda e endereço em linhas separadas'
     && tabsRow.indexOf('id="tabs"') < tabsRow.indexOf('id="add-tab"'),
     'botão + no fim da linha de abas');
   assert.ok(!html.slice(iNav).includes('id="tabs"'), 'abas fora da linha do endereço');
-  assert.ok(/#tabs \{[^}]*overflow: hidden/.test(css), 'sem scrollbar nas abas');
+  assert.ok(/#tabs \{[^}]*overflow-x: auto/.test(css) && css.includes('#tabs::-webkit-scrollbar'), 'abas roláveis sem scrollbar visível');
   assert.ok(/#tabs \{[^}]*flex: 1 1 auto/.test(css), 'abas ocupam a largura toda');
   assert.ok(/\.tab \{[^}]*min-width: 72px/.test(css), 'aba encolhe até mínimo legível');
   const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
@@ -503,8 +503,8 @@ check('menus Arquivo e Ajuda visíveis no cabeçalho, só itens que funcionam', 
   const prof = html.slice(html.indexOf('id="profiles-row"'), html.indexOf('id="tabs-row"'));
   assert.ok(prof.includes('id="file-menu-btn"') && prof.includes('>Arquivo</button>'), 'botão Arquivo no cabeçalho');
   assert.ok(prof.includes('id="help-menu-btn"') && prof.includes('>Ajuda</button>'), 'botão Ajuda no cabeçalho');
-  for (const label of ['Nova aba (perfil da aba atual)', 'Nova janela', 'Abrir arquivo…',
-    'Salvar página…', 'Imprimir…', 'Configurações do perfil', 'Sair'])
+  for (const label of ['Nova aba (perfil da aba atual)', 'Abrir arquivo…',
+    'Salvar página…', 'Imprimir…', 'Sair'])
     assert.ok(app.includes(label), 'Arquivo: ' + label);
   for (const label of ['Sobre o Orion Navegador (v', 'Verificar atualizações', 'Atualizar agora',
     'Atalhos de teclado', 'Relatar um problema…'])
@@ -515,8 +515,8 @@ check('menus Arquivo e Ajuda visíveis no cabeçalho, só itens que funcionam', 
     assert.ok(preload.includes(fn), 'ponte: ' + fn);
   assert.ok(app.includes("toggleMenu('file')") && app.includes("toggleMenu('help')")
     && app.includes("toggleMenu('main')"), '☰ continua funcionando');
-  assert.ok(main.includes("{ label: 'Arquivo'") && main.includes("{ label: 'Ajuda'"),
-    'menus nativos equivalentes mantidos');
+  assert.ok(main.includes('setMenuBarVisibility(false)'),
+    'menu nativo escondido: Arquivo/Ajuda só no cabeçalho');
 });
 check('extensões num lugar só: sem botão Loja, gaveta com todas as opções', () => {
   const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
@@ -538,8 +538,8 @@ check('extensões num lugar só: sem botão Loja, gaveta com todas as opções',
   assert.ok(app.includes('window.orion.installExtensionFile()'), 'arquivo .crx/.zip');
   assert.ok(app.includes('window.orion.removeExtension(x.id)'), 'listar/remover');
   // Menus apontam para a mesma gaveta, sem caminho duplicado para a loja
-  assert.equal((app.match(/item\('🧩 Extensões', openDrawer\('extensions'\)\)/g) || []).length, 1,
-    'um único item Extensões nos menus do renderer');
+  assert.equal((app.match(/item\('🧩 Extensões', openDrawer\('extensions'\)\)/g) || []).length, 0,
+    'Extensões só na barra lateral, sem repetir nos menus');
   assert.ok(!app.includes("item('🛒 Loja de extensões'"), 'sem item Loja no menu Arquivo');
   assert.ok(main.includes("{ label: 'Extensões…', click: () => setDrawer('extensions') }"),
     'menu nativo Arquivo abre a mesma gaveta');
@@ -548,4 +548,215 @@ check('extensões num lugar só: sem botão Loja, gaveta com todas as opções',
   assert.ok(html.includes('id="store-banner"'), 'faixa mantida no cabeçalho');
   assert.ok(app.includes("'Instalar no Orion'"), 'faixa Instalar no Orion mantida');
 });
-console.log(`\nTotal com UA/layout/modal/cabeçalho/menus/extensões: ${n} testes passaram`);
+check('nome de perfil único: criar/renomear numera, antigos duplicados ficam', () => {
+  const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-test3-'));
+  const file3 = path.join(dir3, 'estado.json');
+  const u = new Store(file3); // Principal
+  assert.equal(u.addProfile('1').name, '1');
+  assert.equal(u.addProfile('2').name, '2');
+  assert.equal(u.addProfile('2').name, '3'); // 2 já existe -> próximo livre
+  assert.equal(u.addProfile('2').name, '4'); // 2 e 3 existem
+  assert.equal(u.addProfile('Muse 2').name, 'Muse 2');
+  assert.equal(u.addProfile('  Muse   2 ').name, 'Muse 3');
+  assert.equal(u.addProfile('Novo perfil').name, 'Novo perfil');
+  assert.equal(u.addProfile('Novo perfil').name, 'Novo perfil (2)');
+  assert.equal(u.addProfile('novo PERFIL').name, 'novo PERFIL (3)');
+  assert.deepEqual(u.profileNameCheck('2'), { name: '2', suggested: '5', duplicate: true });
+  const one = u.state.profiles.find(p => p.name === '1');
+  assert.equal(u.profileNameCheck('1', one.id).duplicate, false); // ele mesmo não conflita
+  assert.equal(u.renameProfile(one.id, '2').name, '5'); // renomear p/ existente numera
+  assert.equal(u.renameProfile(one.id, '5').name, '5'); // manter o próprio nome
+  assert.equal(new Set(u.state.profiles.map(p => p.name.toLowerCase())).size,
+    u.state.profiles.length, 'nenhum nome duplicado novo');
+  // Estado antigo com duplicados (print do Daniel): nada é apagado/renomeado
+  const legacy = JSON.parse(fs.readFileSync(file3, 'utf8'));
+  legacy.profiles[1].name = '2'; legacy.profiles[2].name = '2';
+  fs.writeFileSync(file3, JSON.stringify(legacy));
+  const back = new Store(file3);
+  assert.equal(back.state.profiles.length, legacy.profiles.length);
+  assert.equal(back.state.profiles.filter(p => p.name === '2').length, 2,
+    'duplicados existentes preservados');
+  assert.equal(back.addProfile('2').name, '5', 'novo não vira outro duplicado');
+  fs.rmSync(dir3, { recursive: true, force: true });
+  // Formulário avisa antes de salvar, com o nome que será usado
+  const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  const preload = fs.readFileSync(new URL('../src/main/preload.js', import.meta.url), 'utf8');
+  assert.ok(html.includes('id="modal-name-note"'), 'aviso no formulário de perfil');
+  assert.ok(app.includes('window.orion.checkProfileName(desired, id)'), 'formulário confere o nome');
+  assert.ok(app.includes('Já existe um perfil chamado'), 'aviso claro de duplicado');
+  assert.ok(app.includes('Ao salvar, este será'), 'aviso mostra o nome numerado');
+  assert.ok(main.includes("on('profile:name-check'"), 'IPC de conferência');
+  assert.ok(preload.includes('checkProfileName'), 'ponte de conferência');
+});
+check('× em aba e perfil: excluir perfil confirma, preserva outros e mantém um', () => {
+  const dir4 = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-test4-'));
+  const file4 = path.join(dir4, 'estado.json');
+  const d = new Store(file4); // Principal (único)
+  const principal = d.state.profiles[0];
+  assert.equal(d.deleteProfile(principal.id), null, 'último perfil não exclui');
+  assert.equal(d.state.profiles.length, 1);
+  assert.equal(d.profile(principal.id).name, 'Principal');
+  const dois = d.addProfile('2');
+  const tres = d.addProfile('3');
+  const abaDois = dois.tabs[0].id, abaTres = tres.tabs[0].id;
+  d.setActiveProfile(dois.id);
+  assert.equal(d.deleteProfile(dois.id).id, dois.id);
+  assert.deepEqual(d.state.profiles.map(p => p.name), ['Principal', '3'],
+    'só o perfil excluído some da barra');
+  assert.ok(d.profile(tres.id), 'outro perfil preservado');
+  assert.ok(d.allTabs().some(x => x.tab.id === abaTres), 'aba do outro perfil preservada');
+  assert.ok(!d.allTabs().some(x => x.tab.id === abaDois), 'abas do excluído somem');
+  assert.ok(d.activeProfile() && d.activeProfile().id !== dois.id, 'ativo válido após excluir');
+  assert.equal(d.deleteProfile(tres.id).id, tres.id);
+  assert.equal(d.deleteProfile(principal.id), null, 'de novo: manter um perfil');
+  assert.equal(d.state.profiles.length, 1);
+  fs.rmSync(dir4, { recursive: true, force: true });
+  // Interface: × visível na aba e no perfil, sem confundir os dois
+  const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  const preload = fs.readFileSync(new URL('../src/main/preload.js', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
+  assert.ok(app.includes("el('span', 'close', '×')"), '× visível em cada aba');
+  assert.ok(app.includes("close.title = 'Fechar aba'"), '× da aba fecha a aba');
+  assert.ok(app.includes('window.orion.closeTab(t.id)'), '× da aba chama fechar aba');
+  assert.ok(app.includes("el('span', 'profile-close', '×')"), '× visível em cada perfil');
+  assert.ok(app.includes("'Excluir perfil ' + p.name"), '× do perfil nomeia o perfil');
+  assert.ok(app.includes("window.orion.openProfileModal(p.id, 'delete')"),
+    '× do perfil abre confirmação de exclusão');
+  assert.ok(app.includes('O × exclui este perfil (não é fechar aba)'),
+    'não confunde excluir perfil com fechar aba');
+  assert.ok(css.includes('.profile .profile-close'), '× do perfil estilizado/visível');
+  assert.ok(css.includes('.tab .close:hover'), '× da aba visível com hover');
+  // Confirmação explica o que apaga e que os outros ficam
+  assert.ok(app.includes('Excluir perfil “'), 'confirmação nomeia o perfil');
+  assert.ok(app.includes('apaga login, cookies, histórico'), 'confirmação lista os dados apagados');
+  assert.ok(app.includes('Os outros perfis não são'), 'confirmação preserva os outros');
+  assert.ok(html.includes('Os outros perfis não são apagados'), 'aviso no modal');
+  assert.ok(app.includes('window.orion.deleteProfile(editingId)'), 'confirmar exclui de verdade');
+  // Último perfil: aviso claro e trava em todas as camadas
+  assert.ok(app.includes('É preciso manter um perfil'), 'aviso de manter um perfil');
+  assert.ok(app.includes('Não dá para excluir o único perfil'), '× do único perfil avisa');
+  assert.ok(app.includes('editingProfileCount <= 1'), 'modal trava o último perfil');
+  assert.ok(main.includes('store.state.profiles.length <= 1'), 'IPC trava o último perfil');
+  assert.ok(main.includes("'Excluir perfil…'"), 'menu do perfil tem Excluir perfil');
+  assert.ok(main.includes("'Editar perfil…'"), 'menu do perfil tem Editar perfil');
+  assert.ok(preload.includes('openProfileModal: (id, action)'), 'ponte leva a ação do modal');
+});
+console.log(`\nTotal com UA/layout/modal/cabeçalho/menus/extensões/nomes únicos/fechar perfil: ${n} testes passaram`);
+
+
+// --- Auditoria profunda (antes de enviar) ---
+check('auditoria: URL digitada não vira esquema perigoso; localhost funciona', () => {
+  assert.ok(normalizeUrl('data:text/html,<script>1</script>').startsWith('https://duckduckgo.com/'));
+  assert.ok(normalizeUrl('javascript:alert(1)').startsWith('https://duckduckgo.com/'));
+  assert.ok(normalizeUrl('file:///etc/passwd').startsWith('https://duckduckgo.com/'));
+  assert.equal(normalizeUrl('localhost:8973'), 'http://localhost:8973');
+  assert.equal(normalizeUrl('127.0.0.1:8080/x'), 'http://127.0.0.1:8080/x');
+});
+check('auditoria: ID de extensão só da loja ou puro', () => {
+  const { parseExtensionId } = createRequire(import.meta.url)('../src/main/lib.js');
+  const id = 'a'.repeat(32);
+  assert.equal(parseExtensionId(id), id);
+  assert.equal(parseExtensionId('https://chromewebstore.google.com/detail/nome/' + id), id);
+  assert.equal(parseExtensionId('https://evil.example/' + id), null);
+  assert.equal(parseExtensionId('texto com ' + id + ' no meio'), null);
+});
+check('auditoria: download em andamento ao abrir vira interrompido; aba duplicada some', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-audit-'));
+  const f = path.join(d, 'estado.json');
+  const st = new Store(f); st.save();
+  const tabId = st.state.profiles[0].tabs[0].id;
+  const raw = JSON.parse(fs.readFileSync(f, 'utf8'));
+  raw.profiles.push({ ...raw.profiles[0], id: 'outro', tabs: raw.profiles[0].tabs });
+  raw.downloads = [{ id: 'd1', name: 'x.zip', path: '/tmp/x.zip', state: 'progressing', total: 10, received: 5 }];
+  fs.writeFileSync(f, JSON.stringify(raw));
+  const st2 = new Store(f);
+  assert.equal(st2.state.downloads[0].state, 'interrupted');
+  assert.equal(st2.allTabs().filter(x => x.tab.id === tabId).length, 1);
+  fs.writeFileSync(f, '{quebrado');
+  new Store(f);
+  assert.ok(fs.readdirSync(d).some(x => x.includes('.corrompido-')), 'backup do estado corrompido');
+  fs.rmSync(d, { recursive: true, force: true });
+});
+check('auditoria: updater exige asset exato, resultado e sem reabertura dupla', () => {
+  const { installKind, expectedAssetName } = createRequire(import.meta.url)('../src/main/updater.js');
+  assert.equal(expectedAssetName('0.3.4', 'win32', 'msi'), 'OrionNavegador-Setup-0.3.4.msi');
+  assert.equal(installKind({ platform: 'linux', appImagePath: null }), 'deb');
+  assert.equal(installKind({ platform: 'linux', appImagePath: '/x.AppImage' }), 'appimage');
+  assert.equal(installKind({ platform: 'win32', exePath: 'C:\\Program Files\\Orion Navegador\\Orion Navegador.exe' }), 'msi');
+  const win = buildInstallScript({ platform: 'win32', version: '0.3.4',
+    installer: 'C:\\Users\\José\\updates\\OrionNavegador-Setup-0.3.4.exe',
+    exePath: 'C:\\Users\\José\\Orion.exe', pid: 7 });
+  assert.ok(win.includes('resultado.json') && win.includes('if ($ok)'));
+  assert.ok(!win.includes('\nRemove-Item'), 'não apaga instalador em falha');
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.build.nsis.runAfterFinish, false, 'launcher reabre; instalador não duplica');
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  assert.ok(main.includes('requestSingleInstanceLock'), 'instância única');
+  assert.ok(main.includes('updateCycleRunning'), 'ciclo de atualização sem concorrência');
+  assert.ok(main.includes('downloadedInstaller.version !== info.latest'), 'instalador amarrado à versão');
+  assert.ok(main.includes('consumeUpdateResult'), 'falha de instalação registrada');
+});
+check('auditoria: interface — CSP de ícones, menu no topo, gaveta preserva digitação', () => {
+  const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  assert.ok(html.includes('img-src') && html.includes('https:'), 'favicon/avatar https liberados na CSP');
+  assert.ok(app.includes("window.orion.openMenu(kind)"), 'menu abre em view no topo, não atrás da página');
+  assert.ok(main.includes("openModalView('menu'"), 'menu na view do topo');
+  assert.ok(app.includes('savedInput'), 'gaveta preserva o que foi digitado');
+  assert.ok(app.includes('pressable'), '×/✎ acionáveis por teclado');
+  assert.ok(fs.existsSync(new URL('../src/renderer/error.html', import.meta.url)), 'página de erro existe');
+  assert.ok(main.includes('did-fail-load'), 'falha de navegação mostra erro, não branco');
+  assert.ok(main.includes('certificate-error'), 'certificado inválido pergunta');
+});
+console.log(`\nTotal com auditoria profunda: ${n} testes passaram`);
+
+
+check('print do Daniel: Principal, 1, 2, 2, 3 — limpa só o duplicado vazio', () => {
+  const { duplicateProfileCleanup, isProfileEmpty, makeProfile } =
+    createRequire(import.meta.url)('../src/main/store.js');
+  const principal = makeProfile('Principal');
+  const um = makeProfile('1');
+  const doisVazio = makeProfile('2');
+  const doisComLogin = makeProfile('2');
+  doisComLogin.tabs[0].url = 'https://muse.ai/';
+  doisComLogin.history = [{ url: 'https://muse.ai/', title: 'Muse', at: 1 }];
+  const tres = makeProfile('3');
+  const groups = duplicateProfileCleanup([principal, um, doisVazio, doisComLogin, tres]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].name, '2');
+  assert.equal(groups[0].keepId, doisComLogin.id, 'mantém o 2 com dados/login');
+  assert.deepEqual(groups[0].removeIds, [doisVazio.id], 'só o 2 vazio sai');
+  assert.equal(isProfileEmpty(doisComLogin), false);
+  // Dois duplicados COM dados: nada é oferecido para apagar.
+  const outro = makeProfile('2'); outro.bookmarks = [{ url: 'https://x.com' }];
+  assert.deepEqual(duplicateProfileCleanup([doisComLogin, outro]), []);
+  // Origem fechada: submit travado, requestId idempotente, modal no topo.
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  assert.ok(app.includes('profileSubmitBusy'), 'clique duplo não cria dois perfis');
+  assert.ok(app.includes('profileRequestId'), 'requestId por formulário');
+  assert.ok(main.includes('profileAddRequests.has(rid)'), 'IPC idempotente');
+  assert.ok(app.includes("window.orion.openProfileModal(null, 'edit')"), '+ Perfil abre modal no topo');
+  assert.ok(main.includes('profileHasLogin'), 'login conferido antes de limpar');
+  assert.ok(main.includes('isProfileEmpty(p) && !(await profileHasLogin(pid))'),
+    'limpeza revalida vazio + sem login');
+});
+check('menus sem duplicar: Arquivo/Ajuda só no cabeçalho, ☰ só exibição', () => {
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
+  assert.equal((html.match(/id="file-menu-btn"/g) || []).length, 1);
+  assert.equal((html.match(/id="help-menu-btn"/g) || []).length, 1);
+  assert.ok(main.includes('setMenuBarVisibility(false)'), 'menu nativo não aparece duplicado');
+  assert.ok(main.includes('autoHideMenuBar: true'), 'barra nativa escondida (só atalhos)');
+  const mainItems = app.slice(app.indexOf('const mainItems'), app.indexOf('box.replaceChildren'));
+  assert.ok(!mainItems.includes('fileItems') && !mainItems.includes('helpItems'),
+    '☰ não repete Arquivo/Ajuda');
+  assert.ok(!mainItems.includes('openDrawer'), '☰ não repete a barra lateral');
+});
+console.log(`\nTotal com duplicados/menus: ${n} testes passaram`);
