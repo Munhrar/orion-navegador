@@ -293,11 +293,12 @@ class Store {
   // e ele pode ser reaberto depois. Excluir é deleteProfile (separado).
   closeProfile(id) {
     const p = this.profile(id); if (!p || p.open === false) return null;
-    if (this.state.profiles.filter(x => x.open !== false).length <= 1) return null;
     p.open = false;
     if (this.state.activeProfileId === id) {
-      const next = this.openTabs()[0] || { profile: this.state.profiles.find(x => x.open !== false) };
-      this.state.activeProfileId = next.profile.id;
+      const next = this.openTabs()[0];
+      // Sem outro perfil aberto, mantém o id: fechar o único perfil fecha o
+      // Orion (main) e a abertura seguinte reabre este perfil (sanitize).
+      if (next) this.state.activeProfileId = next.profile.id;
     }
     this.save(); return p;
   }
@@ -363,11 +364,9 @@ class Store {
     if (gid && !p.tabs.some(t => t.groupId === gid)) p.groups = p.groups.filter(g => g.id !== gid);
     if (p.activeTabId === tabId)
       p.activeTabId = p.tabs.length ? p.tabs[Math.min(i, p.tabs.length - 1)].id : null;
-    // Perfil pode ficar sem abas; só recria se não sobrar aba nenhuma no navegador.
-    if (!this.state.profiles.some(x => x.open !== false && x.tabs.length)) {
-      const owner = p.open !== false ? p : this.state.profiles.find(x => x.open !== false);
-      const t = makeTab(HOME, owner.id); owner.tabs.push(t); owner.activeTabId = t.id;
-    }
+    // Não recria uma "Nova aba" idêntica ao fechar a última: isso fazia o ×
+    // parecer quebrado. Sem aba aberta, o main fecha o Orion; na abertura
+    // seguinte, sanitize cria a aba inicial de novo.
     this._pruneOrder();
     this.save(); return true;
   }

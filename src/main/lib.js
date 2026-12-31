@@ -307,9 +307,7 @@ function computeLayout({ width, height, chromeH, contentLeft, panelOpen, drawerO
 // Atalho duplicado na área de trabalho (print do Daniel): MSI p/ todos os
 // usuários cria em C:\Users\Public\Desktop e o NSIS por usuário em
 // %USERPROFILE%\Desktop — mesmo nome, pastas diferentes, Windows mostra os
-// dois. Se os DOIS existem, remove o que não combina com onde o app está
-// instalado (Program Files = público; senão = do usuário). Um só: não mexe
-// (nunca apaga o único atalho nem recria o que o usuário apagou).
+// dois.
 function duplicateDesktopShortcuts({ platform, exePath, userDesktop, publicDesktop, exists } = {}) {
   if (platform !== 'win32' || !userDesktop || !publicDesktop) return [];
   const name = 'Orion Navegador.lnk';
@@ -324,4 +322,26 @@ function duplicateDesktopShortcuts({ platform, exePath, userDesktop, publicDeskt
   return [pub, user];
 }
 
-module.exports = { duplicateDesktopShortcuts, computeLayout, chromeUserAgent, chromeClientHints, chromeMajor, sanitizeIconUrl, isMuseUrl, chooseAvatarCandidate, pickTabIcon, AVATAR_PROBE_SCRIPT, TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, detectStoreExtension, storeBanner, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };
+module.exports = { duplicateDesktopShortcuts, desktopShortcutPlan, computeLayout, chromeUserAgent, chromeClientHints, chromeMajor, sanitizeIconUrl, isMuseUrl, chooseAvatarCandidate, pickTabIcon, AVATAR_PROBE_SCRIPT, TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, detectStoreExtension, storeBanner, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };
+
+// Garantia do atalho (print da 0.3.9: instalou e não apareceu atalho):
+// ao abrir a versão instalada, sempre existe exatamente um atalho.
+// - nenhum: cria o do usuário apontando para o exe atual;
+// - só o do usuário: atualiza o alvo (instalação mudou de pasta);
+// - só o público: mantém (já é um só; mexer exigiria admin);
+// - os dois: remove o público e atualiza o do usuário (se o público não
+//   sair por falta de admin, o main remove o do usuário — continua um só).
+function desktopShortcutPlan({ platform, packaged, userDesktop, publicDesktop, exists } = {}) {
+  const none = { create: null, remove: [], keep: null };
+  if (platform !== 'win32' || !packaged || !userDesktop) return none;
+  const name = 'Orion Navegador.lnk';
+  const user = userDesktop.replace(/[\\/]+$/, '') + '\\' + name;
+  const pub = publicDesktop ? publicDesktop.replace(/[\\/]+$/, '') + '\\' + name : null;
+  const has = typeof exists === 'function' ? exists : () => false;
+  if (!pub || user.toLowerCase() === pub.toLowerCase())
+    return { create: user, remove: [], keep: null };
+  const hasUser = has(user), hasPublic = has(pub);
+  if (hasUser && hasPublic) return { create: user, remove: [pub], keep: null };
+  if (hasPublic) return { create: null, remove: [], keep: pub };
+  return { create: user, remove: [], keep: null };
+}

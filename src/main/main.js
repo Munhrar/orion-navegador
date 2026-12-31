@@ -7,7 +7,7 @@ const http = require('http');
 const { Store, normalizeUrl, duplicateProfileCleanup, isProfileEmpty } = require('./store');
 const { isTrackerUrl, parseExtensionId, detectStoreExtension, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard,
   isMuseUrl, chooseAvatarCandidate, AVATAR_PROBE_SCRIPT, computeLayout,
-  chromeUserAgent, chromeClientHints, chromeMajor, duplicateDesktopShortcuts } = require('./lib');
+  chromeUserAgent, chromeClientHints, chromeMajor, desktopShortcutPlan } = require('./lib');
 const { PANELS } = require('./panels');
 const { checkForUpdate, downloadUpdate, verifyInstaller, installKind, decideAutoUpdate, launchInstaller, CHECK_INTERVAL_MS, POSTPONE_MS } = require('./updater');
 
@@ -472,6 +472,15 @@ function discardView(tabId) {
   const v = views.get(tabId);
   if (v) { for (const w of windows) { try { w.contentView.removeChildView(v); } catch {} } v.webContents.close(); views.delete(tabId); }
 }
+// Fechar a última aba/perfil fecha o Orion (como nos outros navegadores),
+// em vez de recriar uma "Nova aba" idêntica. Dados/login ficam; a próxima
+// abertura recria a aba inicial (sanitize no store).
+function quitIfNoOpenTabs() {
+  if (store.openTabs().length) return false;
+  try { store.save(); } catch {}
+  setTimeout(() => app.quit(), 50);
+  return true;
+}
 function closeTab(tabId) {
   if (splitTabId === tabId) splitTabId = null;
   const found = store.findTab(tabId);
@@ -481,6 +490,7 @@ function closeTab(tabId) {
   const owner = store.profile(ownerId);
   const next = (owner && owner.open !== false && owner.activeTabId && store.findTab(owner.activeTabId)) || store.openTabs()[0];
   if (next) activateTab(next.profile.id, next.tab.id);
+  else if (quitIfNoOpenTabs()) return;
   layout(); pushState();
 }
 function activeView() {
@@ -852,7 +862,8 @@ function groupContextMenu(groupId) {
     { label: 'Desagrupar (manter abas)', click: () => { store.ungroup(profileId, groupId); pushState(); } },
     { label: 'Fechar grupo (' + count + (count === 1 ? ' aba' : ' abas') + ')', click: () => {
         for (const t of store.closeGroup(profileId, groupId)) discardView(t.id);
-        const next = store.openTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id); } },
+        const next = store.openTabs()[0];
+        if (next) activateTab(next.profile.id, next.tab.id); else quitIfNoOpenTabs(); } },
   ]).popup({ window: win });
 }
 function openProfileModal(p, action) {
@@ -867,7 +878,6 @@ function profileContextMenu(profileId) {
     { label: 'Nova aba neste perfil', click: () => { const t = store.addTab(p.id); activateTab(p.id, t.id); } },
     { type: 'separator' },
     { label: 'Fechar perfil (preserva login e dados)',
-      enabled: store.state.profiles.filter(x => x.open !== false).length > 1,
       click: () => closeProfileFully(p.id) },
     { label: 'Editar perfil…', click: () => openProfileModal(p, 'edit') },
     { label: only ? 'Excluir perfil (mantenha um perfil)' : 'Excluir perfil…',
@@ -887,6 +897,7 @@ async function closeProfileFully(pid) {
     await deleteProfileFully(pid);
     const next = store.openTabs()[0];
     if (next) activateTab(next.profile.id, next.tab.id);
+    else if (quitIfNoOpenTabs()) return true;
     layout(); pushState(); return true;
   }
   const tabIds = p.tabs.map(t => t.id);
@@ -895,6 +906,7 @@ async function closeProfileFully(pid) {
   for (const id of tabIds) discardView(id);
   const next = store.openTabs()[0];
   if (next) activateTab(next.profile.id, next.tab.id);
+  else if (quitIfNoOpenTabs()) return true;
   layout(); pushState(); return true;
 }
 async function deleteProfileFully(pid) {
@@ -1021,7 +1033,8 @@ function registerIpc() {
         if (p && isProfileEmpty(p) && !(await profileHasLogin(pid))
             && await deleteProfileFully(pid)) removed++;
       }
-    const next = store.openTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id);
+    const next = store.openTabs()[0];
+    if (next) activateTab(next.profile.id, next.tab.id); else quitIfNoOpenTabs();
     pushState();
     return { ...publicState(), removedDuplicates: removed };
   });
@@ -1029,7 +1042,8 @@ function registerIpc() {
   on('profile:delete', async ({ id }) => {
     closeModalView(); // modal sai já; limpeza com prazo não segura a tela
     await deleteProfileFully(str(id, 64));
-    const next = store.openTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id);
+    const next = store.openTabs()[0];
+    if (next) activateTab(next.profile.id, next.tab.id); else quitIfNoOpenTabs();
     return publicState();
   });
   on('profile:close', async ({ id }) => { await closeProfileFully(str(id, 64)); return publicState(); });
@@ -1135,7 +1149,8 @@ function registerIpc() {
   on('group:close', ({ groupId }) => {
     const f = store.findGroup(str(groupId, 64));
     if (f) for (const t of store.closeGroup(f.profile.id, f.group.id)) discardView(t.id);
-    const next = store.openTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id);
+    const next = store.openTabs()[0];
+    if (next) activateTab(next.profile.id, next.tab.id); else quitIfNoOpenTabs();
     return publicState(); });
   on('group:ungroup', ({ groupId }) => {
     const f = store.findGroup(str(groupId, 64));
@@ -1158,7 +1173,11 @@ function registerIpc() {
     openModalView('group', f ? { groupId: f.group.id, name: f.group.name, color: f.group.color }
       : { tabId: str(tabId, 64) });
     return publicState(); });
-  on('ui:close-modal', () => { closeModalView(); return publicState(); });
+  on('ui:close-modal', ({ kind }) => {
+    // Fechar só a view pedida: o menu manda fechar 'menu' logo depois de
+    // mandar abrir Configurações — sem isto, fechava as Configurações.
+    if (!kind || modalKind === kind) closeModalView();
+    return publicState(); });
   on('ui:modal-ready', () => { if (modalWatchdog) { clearTimeout(modalWatchdog); modalWatchdog = null; } return publicState(); });
   on('ui:open-menu', ({ kind }) => {
     openModalView('menu', { kind: ['file', 'help', 'main'].includes(kind) ? kind : 'main' });
@@ -1298,6 +1317,55 @@ async function runSmoke() {
   setTimeout(() => app.quit(), 300);
 }
 
+// Atalho na área de trabalho sempre presente (instalador + esta garantia
+// ao abrir) e um só: ver desktopShortcutPlan em lib.js.
+function ensureDesktopShortcut() {
+  try {
+    const plan = desktopShortcutPlan({ platform: process.platform,
+      packaged: app.isPackaged, userDesktop: app.getPath('desktop'),
+      publicDesktop: path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop'),
+      exists: f => fs.existsSync(f) });
+    let publicGone = true;
+    for (const f of plan.remove) {
+      try { fs.rmSync(f, { force: true }); } catch { publicGone = false; }
+      if (fs.existsSync(f)) publicGone = false;
+    }
+    if (plan.create && publicGone) {
+      shell.writeShortcutLink(plan.create, { target: process.execPath,
+        cwd: path.dirname(process.execPath), description: 'Orion Navegador',
+        icon: process.execPath, iconIndex: 0 });
+    } else if (plan.create && !publicGone) {
+      // Público antigo sem permissão para apagar: some o do usuário,
+      // continua exatamente um atalho na área de trabalho.
+      try { fs.rmSync(plan.create, { force: true }); } catch {}
+    }
+  } catch { /* atalho nunca impede abrir */ }
+}
+// Fixar na barra de tarefas: o Windows não deixa o app se fixar sozinho;
+// na primeira abertura de cada versão, oferece com a instrução exata.
+// "Não mostrar de novo" desliga para as próximas atualizações.
+async function offerTaskbarPin() {
+  if (process.platform !== 'win32' || !app.isPackaged || process.env.ORION_SMOKE) return;
+  const file = path.join(app.getPath('userData'), 'barra-de-tarefas.json');
+  let seen = {};
+  try { seen = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch {}
+  if (seen.dismissedForever || seen.version === app.getVersion()) return;
+  try { fs.writeFileSync(file, JSON.stringify({ ...seen, version: app.getVersion() })); } catch {}
+  if (!win || win.isDestroyed()) return;
+  const r = await dialog.showMessageBox(win, { type: 'info',
+    title: 'Fixar o Orion na barra de tarefas',
+    message: 'Quer o Orion sempre à mão na barra de tarefas?',
+    detail: 'O Windows exige a sua confirmação: clique com o botão direito '
+      + 'no ícone do Orion na barra de tarefas (aqui embaixo, com ele aberto) '
+      + 'e escolha “Fixar na barra de tarefas”.\n\n'
+      + 'O atalho na área de trabalho já foi criado/atualizado.',
+    buttons: ['Entendi', 'Não mostrar de novo'], defaultId: 0, cancelId: 0,
+  }).catch(() => ({ response: 0 }));
+  if (r.response === 1) {
+    try { fs.writeFileSync(file, JSON.stringify(
+      { version: app.getVersion(), dismissedForever: true })); } catch {}
+  }
+}
 function createWindow() {
   // Nova janela de verdade: compartilha perfis/abas; a view da aba ativa
   // acompanha a janela focada (layout move a view para ela).
@@ -1334,6 +1402,7 @@ function createWindow() {
       setInterval(sweepDormant, 60 * 1000);
       runUpdateCycle(false);
       setInterval(() => runUpdateCycle(false), CHECK_INTERVAL_MS);
+      offerTaskbarPin();
     }
     if (process.env.ORION_SMOKE) runSmoke();
   });
@@ -1354,25 +1423,7 @@ app.on('certificate-error', (e, _wc, url, _error, _cert, cb) => {
 });
 app.on('before-quit', () => { try { if (store) store.save(); } catch {} });
 app.whenReady().then(async () => {
-  // Limpa atalho duplicado antigo (MSI público x NSIS do usuário): só quando
-  // os dois existem; apagar o público pode exigir admin — falha é ignorada.
-  try {
-    const dup = duplicateDesktopShortcuts({ platform: process.platform, exePath: process.execPath,
-      userDesktop: app.getPath('desktop'),
-      publicDesktop: path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop'),
-      exists: f => fs.existsSync(f) });
-    if (dup.length) {
-      let publicGone = true;
-      try { fs.rmSync(dup[0], { force: true }); } catch { publicGone = false; }
-      if (publicGone) { // recria um único atalho, do usuário, p/ o exe atual
-        try { fs.rmSync(dup[1], { force: true }); } catch {}
-        try { shell.writeShortcutLink(dup[1], { target: process.execPath,
-          cwd: path.dirname(process.execPath), description: 'Orion Navegador' }); } catch {}
-      } else { // público sem permissão: some o do usuário, fica um só
-        try { fs.rmSync(dup[1], { force: true }); } catch {}
-      }
-    }
-  } catch { /* atalho é cosmético: nunca impede abrir */ }
+  ensureDesktopShortcut();
   // Widevine (castLabs ECS): aguarda o CDM quando a API existir; sem ela, segue normal.
   try { if (electron.components && electron.components.whenReady) await electron.components.whenReady(); } catch { /* sem CDM */ }
   registerIpc(); createWindow();
