@@ -53,6 +53,48 @@ function parseExtensionId(input) {
 }
 
 const WEBSTORE_URL = 'https://chromewebstore.google.com/';
+function webStoreSearchUrl(query) {
+  const q = String(query || '').trim().slice(0, 200);
+  return q ? WEBSTORE_URL + 'search/' + encodeURIComponent(q) : WEBSTORE_URL;
+}
+// Buscadores oferecidos nas Configurações (endereço + nova guia).
+const SEARCH_ENGINES = {
+  duckduckgo: 'https://duckduckgo.com/?q=',
+  google: 'https://www.google.com/search?q=',
+  bing: 'https://www.bing.com/search?q=',
+  brave: 'https://search.brave.com/search?q=',
+};
+function searchUrl(engine, query) {
+  return (SEARCH_ENGINES[engine] || SEARCH_ENGINES.duckduckgo) + encodeURIComponent(String(query || ''));
+}
+// DNS seguro (DoH): servidores dos provedores oferecidos nas Configurações.
+const SECURE_DNS_SERVERS = {
+  cloudflare: 'https://cloudflare-dns.com/dns-query',
+  google: 'https://dns.google/dns-query',
+  quad9: 'https://dns.quad9.net/dns-query',
+};
+function secureDnsConfig(mode, provider) {
+  const m = ['off', 'automatic', 'secure'].includes(mode) ? mode : 'automatic';
+  const server = SECURE_DNS_SERVERS[provider] || SECURE_DNS_SERVERS.cloudflare;
+  return { secureDnsMode: m, secureDnsServers: m === 'off' ? [] : [server] };
+}
+// Domínio registrável aproximado (sem lista pública completa): trata os
+// sufixos compostos comuns no Brasil e afins (com.br, co.uk...).
+function registrableDomain(host) {
+  const h = String(host || '').toLowerCase().replace(/\.$/, '');
+  if (!h || /^\d+\.\d+\.\d+\.\d+$/.test(h) || h === 'localhost') return h;
+  const parts = h.split('.').filter(Boolean);
+  if (parts.length <= 2) return h;
+  const compound = /^(com|net|org|gov|edu|co|ac|or|ne)\.[a-z]{2}$/.test(parts.slice(-2).join('.'));
+  return parts.slice(compound ? -3 : -2).join('.');
+}
+// Pedido de terceiros: host do pedido fora do domínio da página (referrer).
+// Sem referrer legível não dá para afirmar: não bloqueia (login/redirect).
+function isThirdPartyRequest(referrer, url) {
+  const ref = hostOf(referrer), host = hostOf(url);
+  if (!ref || !host) return false;
+  return registrableDomain(ref) !== registrableDomain(host);
+}
 
 // Identidade de navegação compatível com o Chrome atual: usa a versão real
 // do Chromium do motor (process.versions.chrome no processo principal), no
@@ -322,7 +364,7 @@ function duplicateDesktopShortcuts({ platform, exePath, userDesktop, publicDeskt
   return [pub, user];
 }
 
-module.exports = { duplicateDesktopShortcuts, desktopShortcutPlan, computeLayout, chromeUserAgent, chromeClientHints, chromeMajor, sanitizeIconUrl, isMuseUrl, chooseAvatarCandidate, pickTabIcon, AVATAR_PROBE_SCRIPT, TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, detectStoreExtension, storeBanner, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };
+module.exports = { webStoreSearchUrl, SEARCH_ENGINES, searchUrl, SECURE_DNS_SERVERS, secureDnsConfig, registrableDomain, isThirdPartyRequest, duplicateDesktopShortcuts, desktopShortcutPlan, computeLayout, chromeUserAgent, chromeClientHints, chromeMajor, sanitizeIconUrl, isMuseUrl, chooseAvatarCandidate, pickTabIcon, AVATAR_PROBE_SCRIPT, TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, detectStoreExtension, storeBanner, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };
 
 // Garantia do atalho (print da 0.3.9: instalou e não apareceu atalho):
 // ao abrir a versão instalada, sempre existe exatamente um atalho.

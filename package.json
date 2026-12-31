@@ -1,7 +1,7 @@
 {
   "author": {
-    "email": "Munhrar@users.noreply.github.com",
-    "name": "Munhrar"
+    "name": "Daniel (Munhrar)",
+    "email": "Munhrar@users.noreply.github.com"
   },
   "build": {
     "appId": "com.orion.navegador",
@@ -15,7 +15,8 @@
       "src/**/*",
       "brand/orion-navegador.ico",
       "brand/orion-navegador-icon-512.png",
-      "package.json"
+      "package.json",
+      "LICENSE"
     ],
     "linux": {
       "artifactName": "OrionNavegador-${version}.${ext}",
@@ -60,10 +61,10 @@
     "electron": "https://github.com/castlabs/electron-releases#v45.5.0+wvcus",
     "electron-builder": "^26.18.0"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "main": "src/main/main.js",
   "name": "orion-navegador",
-  "private": true,
+  "private": false,
   "productName": "Orion Navegador",
   "scripts": {
     "dist": "electron-builder --win --x64",
@@ -71,5 +72,10 @@
     "start": "electron .",
     "test": "node scripts/test-store.mjs"
   },
-  "version": "0.3.10"
+  "version": "0.3.11",
+  "homepage": "https://github.com/Munhrar/orion-navegador",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Munhrar/orion-navegador.git"
+  }
 }

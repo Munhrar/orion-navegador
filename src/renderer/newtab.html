@@ -27,6 +27,12 @@
   a.card b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   a.card small { color: #c9b8ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
   .empty { color: #c9b8ff; text-align: center; }
+  body.light { color: #221638; background: radial-gradient(900px 500px at 50% -10%, #ddd0f7, #f4f1fb 60%),
+    radial-gradient(600px 400px at 90% 110%, #dff3f7, transparent); }
+  body.light #profile, body.light a.card small, body.light .empty { color: #57407f; }
+  body.light input { background: #fff; color: #221638; border-color: #b7a6dd; }
+  body.light a.card { background: rgba(255,255,255,.85); border-color: #b7a6dd; color: #221638; }
+  body.light h2 { color: #c2410c; }
 </style>
 </head>
 <body>
@@ -37,8 +43,8 @@
     <input id="q" placeholder="Pesquisar ou digitar um endereço" autocomplete="off" autofocus>
     <button type="submit">Ir</button>
   </form>
-  <section><h2>Favoritos</h2><div class="grid" id="bookmarks"></div></section>
-  <section><h2>Recentes</h2><div class="grid" id="history"></div></section>
+  <section id="sec-bookmarks"><h2>Favoritos</h2><div class="grid" id="bookmarks"></div></section>
+  <section id="sec-history"><h2>Recentes</h2><div class="grid" id="history"></div></section>
 <script>
   function cards(el, items, emptyText) {
     el.replaceChildren();
@@ -52,17 +58,27 @@
       a.append(b, s); el.append(a);
     }
   }
+  let searchEngine = 'duckduckgo';
   window.__orionNewTab = (data) => {
     document.getElementById('profile').textContent = 'Perfil: ' + data.profile;
-    cards(document.getElementById('bookmarks'), data.bookmarks, 'Nenhum favorito ainda — use a estrela na barra.');
+    searchEngine = data.searchEngine || 'duckduckgo';
+    const light = data.theme === 'light' || (data.theme === 'system'
+      && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+    document.body.classList.toggle('light', !!light);
+    document.getElementById('sec-bookmarks').hidden = data.showBookmarks === false;
+    document.getElementById('sec-history').hidden = data.showRecents === false;
+    cards(document.getElementById('bookmarks'), data.bookmarks, 'Nenhum favorito ainda — menu … > Página > Favoritar, ou Ctrl+D.');
     cards(document.getElementById('history'), data.history, 'Nada por aqui ainda.');
   };
   document.getElementById('search').addEventListener('submit', (e) => {
     e.preventDefault();
     const q = document.getElementById('q').value.trim();
     if (!q) return;
+    const engines = { duckduckgo: 'https://duckduckgo.com/?q=',
+      google: 'https://www.google.com/search?q=', bing: 'https://www.bing.com/search?q=',
+      brave: 'https://search.brave.com/search?q=' };
     location.href = (!/\s/.test(q) && /^[^\s]+\.[^\s]{2,}(\/\S*)?$/.test(q))
-      ? 'https://' + q : 'https://duckduckgo.com/?q=' + encodeURIComponent(q);
+      ? 'https://' + q : (engines[searchEngine] || engines.duckduckgo) + encodeURIComponent(q);
   });
 </script>
 </body>
