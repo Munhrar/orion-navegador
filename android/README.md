@@ -27,7 +27,7 @@ Outras limitações reais:
 - Sites que bloqueiam WebView (alguns logins/bancos) podem recusar; abrir no navegador padrão nesses casos.
 - Permissões de câmera/microfone/localização dos sites são negadas por padrão; em
   Configurações > Privacidade dá para ligar "perguntar" (o site pede, você decide).
-- Extensões do Chrome não instalam no WebView do Android; o menu Extensões pesquisa na
+- Extensões do Chrome não instalam no WebView do Android; o painel Extensões pesquisa na
   Chrome Web Store e abre a página, sem prometer instalação.
 - Atualização do app Android é assistida: o menu verifica a release e abre a página para baixar o APK
   (instalação silenciosa no Android exige loja ou permissão especial — fora desta versão).
@@ -77,3 +77,38 @@ limpar histórico/cache/cookies, buscador DuckDuckGo/Google/Bing), aparência
 ícone correto de cada produto (Merlin Driver com a marca real; PDF Edit e
 Currículos reservados). Sobre com o criador Daniel (Munhrar), código aberto e
 livre sob licença MIT e links do GitHub.
+
+## v0.3.12 — interface refeita, padrão original Orion
+
+Correções dos prints do Daniel na 0.3.11: interface não sobrepõe mais a barra
+de status (insets do sistema tratados), textos e botões em tamanhos normais
+(sem maiúsculas forçadas nem largura gigante), ícone do app é o emblema
+oficial do Orion Navegador em todos os tamanhos (mipmaps e ícone adaptativo),
+× dentro da aba fechando só a aba — fechar a última abre nova guia e nunca
+fecha o aplicativo; fechar perfil é ação separada, com confirmação, e também
+nunca fecha o app.
+
+Layout próprio da família Orion (roxo/laranja, ícones vetoriais próprios):
+abas no topo com favicon/avatar, título, ponto da cor do perfil e ×; barra de
+endereço com escudo de privacidade, recarregar, extensões e menu; barra
+inferior com painéis (perfis e serviços Orion), voltar, início, avançar e
+contador de abas. Menu principal só com itens funcionais: nova aba, nova aba
+privada (sessão efêmera isolada via ProfileStore, apagada ao fechar, fora do
+histórico/favoritos/recentes e sem persistir no disco; sem multi-profile no
+aparelho, o app avisa em vez de fingir), perfis e serviços, pilha de abas
+(grupos), abas recentes (fechadas), favoritos, histórico, lista de leitura,
+notas por perfil, downloads, extensões, definir como navegador padrão,
+configurações e sobre. Página inicial Orion com busca, grade de atalhos
+editável (Personalizar/Adicionar), favoritos e recentes; aba privada tem
+página inicial própria, sem favoritos/recentes.
+
+## Referências e créditos
+
+Produção Orion é padrão original nosso: identidade, cores, ícones e layout
+próprios, sem cópia de outro aplicativo. Como referência de boas práticas de
+navegação móvel (abas no topo, menu com ações do navegador, página inicial
+com busca e atalhos, barra inferior), foi observado o **Vivaldi Android** —
+inspiração de organização apenas, sem cópia de código, ícones, textos ou
+marca. Motor de navegação: Chromium via Android System WebView; isolamento
+de perfis: `androidx.webkit` (ProfileStore), do Android Open Source Project.
+Criador: Daniel (Munhrar). Código aberto e livre sob licença MIT.
