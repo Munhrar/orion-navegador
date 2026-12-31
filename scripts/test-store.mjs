@@ -173,3 +173,87 @@ check('painéis: só Merlin e reservados', () => {
 });
 fs.rmSync(dir2, { recursive: true, force: true });
 console.log(`\nTotal com Fase 1: ${n} testes passaram`);
+
+// --- Abas agrupáveis ---
+const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-test3-'));
+const file3 = path.join(dir3, 'estado.json');
+const s4 = new Store(file3);
+const pa = s4.activeProfile();
+const t1 = s4.addTab(pa.id, 'https://a.com');
+const t2 = s4.addTab(pa.id, 'https://b.com');
+const t3 = s4.addTab(pa.id, 'https://c.com');
+check('grupo: criar com nome/cor e aba dentro', () => {
+  const g = s4.createGroup(pa.id, 'Estudo', '#06b6d4', t1.id);
+  assert.equal(g.name, 'Estudo'); assert.equal(g.color, '#06b6d4');
+  assert.equal(s4.profile(pa.id).tabs.find(t => t.id === t1.id).groupId, g.id);
+  s4.__g = g;
+});
+check('grupo: adicionar/remover aba e ordem junta', () => {
+  const g = s4.__g;
+  s4.assignTabToGroup(pa.id, t3.id, g.id);
+  const ids = s4.profile(pa.id).tabs.map(t => t.id);
+  assert.ok(Math.abs(ids.indexOf(t1.id) - ids.indexOf(t3.id)) === 1);
+  s4.assignTabToGroup(pa.id, t3.id, null);
+  assert.equal(s4.profile(pa.id).tabs.find(t => t.id === t3.id).groupId, null);
+  assert.equal(s4.assignTabToGroup(pa.id, t3.id, 'grupo-inexistente'), false);
+});
+check('grupo: renomear, cor inválida ignorada, recolher/expandir', () => {
+  const g = s4.__g;
+  s4.renameGroup(pa.id, g.id, 'Trabalho', 'lixo');
+  assert.equal(s4.group(pa.id, g.id).name, 'Trabalho');
+  assert.equal(s4.group(pa.id, g.id).color, '#06b6d4');
+  s4.setActiveTab(pa.id, t2.id);
+  assert.equal(s4.setGroupCollapsed(pa.id, g.id), true);
+  assert.equal(s4.setGroupCollapsed(pa.id, g.id), false);
+  // aba ativa dentro do grupo impede recolher (não esconde a ativa)
+  s4.setActiveTab(pa.id, t1.id);
+  assert.equal(s4.setGroupCollapsed(pa.id, g.id, true), false);
+});
+check('grupo: persistência e isolamento por perfil', () => {
+  const pb = s4.addProfile('Outro');
+  assert.equal(s4.profile(pb.id).groups.length, 0);
+  const back = new Store(file3);
+  assert.equal(back.profile(pa.id).groups.length, 1);
+  assert.equal(back.profile(pa.id).groups[0].name, 'Trabalho');
+  assert.ok(back.profile(pa.id).tabs.some(t => t.groupId === back.profile(pa.id).groups[0].id));
+});
+check('grupo: fechar grupo fecha as abas e mantém ativa válida', () => {
+  const g = s4.__g;
+  s4.assignTabToGroup(pa.id, t2.id, g.id);
+  s4.setActiveTab(pa.id, t1.id);
+  const removed = s4.closeGroup(pa.id, g.id);
+  assert.equal(removed.length, 2);
+  assert.equal(s4.profile(pa.id).groups.length, 0);
+  assert.ok(s4.profile(pa.id).tabs.some(t => t.id === s4.profile(pa.id).activeTabId));
+});
+check('grupo: desagrupar mantém abas; grupo vazio some ao fechar última aba', () => {
+  const tx = s4.addTab(pa.id, 'https://x.com');
+  const g2 = s4.createGroup(pa.id, 'Temp', '#f97316', tx.id);
+  s4.ungroup(pa.id, g2.id);
+  assert.ok(s4.profile(pa.id).tabs.some(t => t.id === tx.id && !t.groupId));
+  const g3 = s4.createGroup(pa.id, 'Temp2', '#f97316', tx.id);
+  s4.closeTab(pa.id, tx.id);
+  assert.ok(!s4.profile(pa.id).groups.some(g => g.id === g3.id));
+});
+check('abas verticais: alterna e persiste; reorderTab', () => {
+  assert.equal(s4.state.settings.verticalTabs, false);
+  s4.setVerticalTabs(true);
+  assert.equal(new Store(file3).state.settings.verticalTabs, true);
+  const tabs = s4.profile(pa.id).tabs;
+  if (tabs.length >= 2) {
+    const first = tabs[0].id, second = tabs[1].id;
+    s4.reorderTab(pa.id, second, first);
+    assert.equal(s4.profile(pa.id).tabs[0].id, second);
+  }
+});
+check('migração: estado antigo sem grupos ganha groups/settings', () => {
+  const old = { version: 2, activeProfileId: 'p1', profiles: [{ id: 'p1', name: 'A', color: '#8b5cf6',
+    tabs: [{ id: 't1', url: 'https://a.com', title: 'A', groupId: 'fantasma' }], activeTabId: 't1' }] };
+  fs.writeFileSync(file3, JSON.stringify(old));
+  const migrated = new Store(file3);
+  assert.deepEqual(migrated.profile('p1').groups, []);
+  assert.equal(migrated.profile('p1').tabs[0].groupId, null);
+  assert.equal(migrated.state.settings.verticalTabs, false);
+});
+fs.rmSync(dir3, { recursive: true, force: true });
+console.log(`\nTotal com abas agrupáveis: ${n} testes passaram`);

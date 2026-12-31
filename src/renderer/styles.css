@@ -69,3 +69,24 @@ button:disabled { opacity: .35; cursor: default; }
   background: transparent; border: 0; border-radius: 9px; padding: 11px 12px; text-align: left; min-height: 44px; }
 .menu-item:hover, .menu-item:focus-visible { background: #46307a; }
 .menu-item small { color: #c9b8ff; }
+
+/* Grupos de abas (desenho Orion) */
+.group-head { display: flex; align-items: center; gap: 7px; font-weight: 700; flex: none; }
+.group-head .gdot { width: 12px; height: 12px; border-radius: 4px; flex: none; }
+.group-head .gcount { background: #100b1d; border-radius: 9px; padding: 0 7px; font-size: 12px; }
+.tab.in-group { border-left: 4px solid var(--gcolor, #f97316); }
+.tab.drag-over, .group-head.drag-over { outline: 3px dashed #06b6d4; outline-offset: -3px; }
+.tab[draggable="true"] { cursor: grab; }
+#group-modal { position: fixed; inset: 0; background: rgba(5,2,12,.72); display: grid; place-items: center; z-index: 10; }
+#group-modal[hidden] { display: none; }
+#group-form { background: #241543; border: 1px solid #f97316; border-radius: 14px; padding: 20px;
+  width: min(380px, 92vw); display: flex; flex-direction: column; gap: 14px; }
+#group-form label { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+#group-name { flex: 1; height: 36px; border-radius: 8px; border: 1px solid #57407f; background: #100b1d; color: #fff; padding: 0 10px; }
+#group-save { background: #f97316; border-color: #f97316; color: #1c0f02; font-weight: 700; }
+/* Abas verticais opcionais: trilho à esquerda, ao lado dos painéis */
+body.vertical-tabs #tabs { position: fixed; left: 52px; top: 104px; bottom: 0; width: 220px;
+  flex-direction: column; overflow-y: auto; overflow-x: hidden; padding: 8px;
+  background: linear-gradient(180deg, #1d1333, #171221); border-right: 2px solid #8b5cf6; z-index: 4; }
+body.vertical-tabs .tab, body.vertical-tabs .group-head { max-width: none; width: 100%; justify-content: flex-start; }
+body.vertical-tabs .tab.in-group { margin-left: 14px; width: calc(100% - 14px); }

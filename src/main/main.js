@@ -14,7 +14,7 @@ const PANEL_W = 420;
 const DORMANT_MS = 10 * 60 * 1000;
 let win = null, store = null;
 const windows = new Set();
-let chromeH = 104, openPanelId = null, updateInfo = null, findResult = null;
+let chromeH = 104, contentLeft = SIDEBAR_W, openPanelId = null, updateInfo = null, findResult = null;
 const views = new Map();       // tabId -> WebContentsView
 const panelViews = new Map();  // panelId -> WebContentsView (sob demanda)
 const configured = new Set();
@@ -76,6 +76,7 @@ function publicState() {
     profiles: store.state.profiles.map(x => ({ id: x.id, name: x.name, color: x.color, tabCount: x.tabs.length })),
     activeProfileId: store.state.activeProfileId,
     tabs: p.tabs.map(t => ({ ...t, dormant: !views.has(t.id) && t.id !== p.activeTabId })),
+    groups: p.groups || [], verticalTabs: !!(store.state.settings && store.state.settings.verticalTabs),
     activeTabId: p.activeTabId,
     canBack: !!(view && view.webContents.navigationHistory.canGoBack()),
     canForward: !!(view && view.webContents.navigationHistory.canGoForward()),
@@ -99,7 +100,7 @@ function layout() {
   for (const [tabId, view] of views) {
     const visible = p && p.activeTabId === tabId;
     view.setVisible(!!visible);
-    if (visible) view.setBounds({ x: SIDEBAR_W, y: chromeH, width: Math.max(0, w - SIDEBAR_W - panelW), height: Math.max(0, h - chromeH) });
+    if (visible) view.setBounds({ x: contentLeft, y: chromeH, width: Math.max(0, w - contentLeft - panelW), height: Math.max(0, h - chromeH) });
   }
   for (const [pid, view] of panelViews) {
     const visible = pid === openPanelId;
@@ -370,6 +371,14 @@ function tabContextMenu(profileId, tabId) {
     { label: 'Duplicar aba', click: () => { const t = store.duplicateTab(profileId, tabId); if (t) activateTab(profileId, t.id); } },
     { label: 'Recarregar aba', click: () => { const v = views.get(tabId); if (v) v.webContents.reload(); else activateTab(profileId, tabId); } },
     { type: 'separator' },
+    { label: 'Grupo de abas', submenu: [
+      { label: 'Novo grupo com esta aba…', click: () => win.webContents.send('ui:group-edit', { tabId }) },
+      ...p.groups.map(g => ({ label: (tab.groupId === g.id ? '✓ ' : '') + g.name,
+        click: () => { store.assignTabToGroup(profileId, tabId, g.id); pushState(); } })),
+      ...(tab.groupId ? [{ type: 'separator' },
+        { label: 'Tirar do grupo', click: () => { store.assignTabToGroup(profileId, tabId, null); pushState(); } }] : []),
+    ]},
+    { type: 'separator' },
     profileSubmenu('Mover aba para outro perfil', target => {
       discardView(tabId);
       const moved = store.moveTab(profileId, target.id, tabId);
@@ -381,6 +390,27 @@ function tabContextMenu(profileId, tabId) {
         activateTab(profileId, tabId);
       } },
     { label: 'Fechar aba', click: () => closeTab(profileId, tabId) },
+  ]).popup({ window: win });
+}
+function groupContextMenu(profileId, groupId) {
+  const p = store.profile(profileId); const g = p && p.groups.find(x => x.id === groupId);
+  if (!g) return;
+  const count = p.tabs.filter(t => t.groupId === groupId).length;
+  Menu.buildFromTemplate([
+    { label: g.name + ' (' + count + (count === 1 ? ' aba' : ' abas') + ')', enabled: false },
+    { type: 'separator' },
+    { label: g.collapsed ? 'Expandir grupo' : 'Recolher grupo',
+      click: () => { store.setGroupCollapsed(profileId, groupId); pushState(); } },
+    { label: 'Renomear / cor do grupo…',
+      click: () => win.webContents.send('ui:group-edit', { groupId }) },
+    { label: 'Nova aba neste grupo', click: () => {
+        const t = store.addTab(profileId); store.assignTabToGroup(profileId, t.id, groupId);
+        activateTab(profileId, t.id); } },
+    { type: 'separator' },
+    { label: 'Desagrupar (manter abas)', click: () => { store.ungroup(profileId, groupId); pushState(); } },
+    { label: 'Fechar grupo (' + count + (count === 1 ? ' aba' : ' abas') + ')', click: () => {
+        for (const t of store.closeGroup(profileId, groupId)) discardView(t.id);
+        const np = store.profile(profileId); activateTab(profileId, np.activeTabId); } },
   ]).popup({ window: win });
 }
 function profileContextMenu(profileId) {
@@ -425,6 +455,10 @@ function buildMenu() {
       { label: 'Aumentar zoom', accelerator: 'CmdOrCtrl+=', click: () => { const p = store.activeProfile(); const t = p.tabs.find(x => x.id === p.activeTabId); setZoom(p.id, t.id, (t.zoom || 1) + 0.1); } },
       { label: 'Diminuir zoom', accelerator: 'CmdOrCtrl+-', click: () => { const p = store.activeProfile(); const t = p.tabs.find(x => x.id === p.activeTabId); setZoom(p.id, t.id, (t.zoom || 1) - 0.1); } },
       { label: 'Zoom 100%', accelerator: 'CmdOrCtrl+0', click: () => { const p = store.activeProfile(); setZoom(p.id, p.activeTabId, 1); } },
+      { label: 'Abas verticais', type: 'checkbox',
+        checked: !!(store && store.state.settings && store.state.settings.verticalTabs),
+        click: item => { store.setVerticalTabs(item.checked); buildMenu(); pushState(); } },
+      { label: 'Novo grupo de abas…', click: () => win.webContents.send('ui:group-edit', {}) },
       { label: 'Tela cheia', accelerator: 'F11', click: () => win.setFullScreen(!win.isFullScreen()) },
     ]},
     { label: 'Ajuda', submenu: [
@@ -446,7 +480,10 @@ function registerIpc() {
     return fn(arg && typeof arg === 'object' ? arg : {});
   });
   on('state:get', () => publicState());
-  on('ui:chrome-height', ({ height }) => { chromeH = Math.min(600, Math.max(60, Number(height) || 104)); layout(); return publicState(); });
+  on('ui:chrome-height', ({ height, left }) => {
+    chromeH = Math.min(600, Math.max(60, Number(height) || 104));
+    contentLeft = Math.min(420, Math.max(SIDEBAR_W, Number(left) || SIDEBAR_W));
+    layout(); return publicState(); });
   on('profile:add', ({ name, color }) => { const p = store.addProfile(str(name, 40) || 'Novo perfil', str(color, 7)); activateTab(p.id, p.activeTabId); return publicState(); });
   on('profile:rename', ({ id, name, color }) => { store.renameProfile(str(id, 64), str(name, 40), str(color, 7)); pushState(); return publicState(); });
   on('profile:delete', async ({ id }) => {
@@ -523,7 +560,29 @@ function registerIpc() {
     store.removeExtension(p.id, id);
     pushState(); return publicState();
   });
+  on('group:create', ({ name, color, tabId }) => {
+    store.createGroup(store.state.activeProfileId, str(name, 40) || 'Grupo', str(color, 7), str(tabId, 64) || null);
+    pushState(); return publicState(); });
+  on('group:rename', ({ groupId, name, color }) => {
+    store.renameGroup(store.state.activeProfileId, str(groupId, 64), str(name, 40), str(color, 7));
+    pushState(); return publicState(); });
+  on('group:toggle', ({ groupId }) => {
+    store.setGroupCollapsed(store.state.activeProfileId, str(groupId, 64)); pushState(); return publicState(); });
+  on('group:close', ({ groupId }) => {
+    const pid = store.state.activeProfileId;
+    for (const t of store.closeGroup(pid, str(groupId, 64))) discardView(t.id);
+    activateTab(pid, store.profile(pid).activeTabId); return publicState(); });
+  on('group:ungroup', ({ groupId }) => {
+    store.ungroup(store.state.activeProfileId, str(groupId, 64)); pushState(); return publicState(); });
+  on('tab:assign-group', ({ tabId, groupId }) => {
+    store.assignTabToGroup(store.state.activeProfileId, str(tabId, 64), groupId ? str(groupId, 64) : null);
+    pushState(); return publicState(); });
+  on('tab:reorder', ({ tabId, targetTabId }) => {
+    store.reorderTab(store.state.activeProfileId, str(tabId, 64), str(targetTabId, 64));
+    pushState(); return publicState(); });
+  on('ui:vertical-tabs', ({ on: enabled }) => { store.setVerticalTabs(!!enabled); buildMenu(); pushState(); return publicState(); });
   on('menu:tab', ({ tabId }) => { tabContextMenu(store.state.activeProfileId, str(tabId, 64)); return publicState(); });
+  on('menu:group', ({ groupId }) => { groupContextMenu(store.state.activeProfileId, str(groupId, 64)); return publicState(); });
   on('menu:profile', ({ id }) => { profileContextMenu(str(id, 64)); return publicState(); });
   on('app:new-window', () => { createWindow(); return publicState(); });
   on('app:print', () => { activeView().webContents.print(); return publicState(); });
