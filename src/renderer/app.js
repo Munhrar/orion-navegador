@@ -1,0 +1,289 @@
+'use strict';
+const $ = (id) => document.getElementById(id);
+let state = null, editingId = null, drawer = null, extMsg = '';
+
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const fmtBytes = (n) => !n ? '0 B' : n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB' : (n/1048576).toFixed(1) + ' MB';
+
+function syncChromeHeight() {
+  requestAnimationFrame(() => window.orion.setChromeHeight($('chrome').offsetHeight));
+}
+
+function render(s) {
+  if (!s) return;
+  state = s;
+  $('profiles').replaceChildren(...s.profiles.map(p => {
+    const b = el('button', 'profile' + (p.id === s.activeProfileId ? ' active' : ''));
+    b.title = p.name + ' — ' + p.tabCount + ' aba(s), login isolado';
+    const dot = el('span', 'dot'); dot.style.background = p.color;
+    const edit = el('span', 'edit', '✎'); edit.title = 'Editar perfil';
+    edit.onclick = (e) => { e.stopPropagation(); openModal(p); };
+    b.append(dot, el('span', '', p.name), edit);
+    b.oncontextmenu = (e) => { e.preventDefault(); window.orion.contextProfile(p.id); };
+    b.onclick = () => window.orion.setProfile(p.id).then(render);
+    return b;
+  }));
+  $('tabs').replaceChildren(...s.tabs.map(t => {
+    const b = el('button', 'tab' + (t.id === s.activeTabId ? ' active' : '') + (t.dormant ? ' dormant' : ''));
+    b.setAttribute('role', 'tab');
+    b.title = (t.dormant ? 'Dormente (economia de memória) — ' : '') + (t.url || '');
+    const close = el('span', 'close', '×'); close.title = 'Fechar aba';
+    close.onclick = (e) => { e.stopPropagation(); window.orion.closeTab(t.id).then(render); };
+    b.append(el('span', '', (t.pinned ? '📌 ' : '') + (t.title || t.url)), close);
+    b.oncontextmenu = (e) => { e.preventDefault(); window.orion.contextTab(t.id); };
+    b.onclick = () => window.orion.setTab(t.id).then(render);
+    return b;
+  }));
+  const active = s.tabs.find(t => t.id === s.activeTabId);
+  if (document.activeElement !== $('address'))
+    $('address').value = active && active.url !== 'about:blank' ? active.url : '';
+  $('back').disabled = !s.canBack;
+  $('forward').disabled = !s.canForward;
+  $('reload').textContent = s.loading ? '…' : '↻';
+  $('star').textContent = s.isBookmarked ? '★' : '☆';
+  $('star').classList.toggle('on', s.isBookmarked);
+  $('zoom-label').textContent = Math.round((s.zoom || 1) * 100) + '%';
+  $('find-count').textContent = s.findResult ? s.findResult.active + '/' + s.findResult.total : '';
+  // Barra lateral de painéis Orion
+  $('sidebar').replaceChildren(...s.panels.map(p => {
+    const b = el('button', 'panel-btn' + (s.openPanelId === p.id ? ' active' : '') + (p.kind === 'reserved' ? ' reserved' : ''), p.icon);
+    b.title = p.name + (p.kind === 'reserved' ? ' (reservado)' : '');
+    b.setAttribute('aria-label', p.name);
+    b.onclick = () => window.orion.togglePanel(p.id).then(render);
+    return b;
+  }));
+  renderDrawer();
+  syncChromeHeight();
+}
+
+function listItem(title, sub, actions) {
+  const row = el('div', 'row');
+  const main = el('div', 'row-main');
+  main.append(el('b', '', title), el('small', '', sub));
+  row.append(main, ...actions);
+  return row;
+}
+const actBtn = (label, fn, title) => { const b = el('button', 'mini', label); if (title) b.title = title; b.onclick = fn; return b; };
+
+function renderDrawer() {
+  const box = $('drawer');
+  if (!drawer || !state) { box.hidden = true; return; }
+  box.hidden = false;
+  const s = state;
+  const head = el('div', 'drawer-head');
+  const titles = { bookmarks: '★ Favoritos deste perfil', history: '🕘 Histórico deste perfil',
+    downloads: '⬇ Downloads', extensions: '🧩 Extensões deste perfil', settings: '⚙ Perfil e atualização' };
+  head.append(el('b', '', titles[drawer]));
+  head.append(actBtn('×', () => { drawer = null; render(state); }, 'Fechar'));
+  const body = el('div', 'drawer-body');
+  if (drawer === 'bookmarks') {
+    if (!s.bookmarks.length) body.append(el('p', 'empty', 'Nenhum favorito. Use a estrela ☆ na barra de endereço.'));
+    for (const b of s.bookmarks) body.append(listItem(b.title, b.url, [
+      actBtn('Abrir', () => window.orion.openBookmark(b.url).then(render)),
+      actBtn('Remover', () => window.orion.removeBookmark(b.url).then(render)),
+    ]));
+  } else if (drawer === 'history') {
+    body.append(actBtn('Limpar histórico', () => window.orion.clearHistory().then(render)));
+    if (!s.history.length) body.append(el('p', 'empty', 'Histórico vazio neste perfil.'));
+    for (const h of s.history) body.append(listItem(h.title, h.url, [
+      actBtn('Abrir', () => window.orion.openBookmark(h.url).then(render)),
+    ]));
+  } else if (drawer === 'downloads') {
+    body.append(actBtn('Limpar concluídos', () => window.orion.clearDownloads().then(render)));
+    if (!s.downloads.length) body.append(el('p', 'empty', 'Nenhum download ainda.'));
+    for (const d of s.downloads) {
+      const pct = d.total ? Math.round(d.received / d.total * 100) : 0;
+      const sub = d.state === 'progressing' ? `${fmtBytes(d.received)} de ${fmtBytes(d.total)} (${pct}%)`
+        : d.state === 'completed' ? 'Concluído · ' + fmtBytes(d.total)
+        : d.state === 'cancelled' ? 'Cancelado' : 'Interrompido';
+      const actions = [];
+      if (d.state === 'progressing') actions.push(actBtn('Cancelar', () => window.orion.cancelDownload(d.id).then(render)));
+      if (d.state === 'completed') {
+        actions.push(actBtn('Abrir', () => window.orion.openDownload(d.id)));
+        actions.push(actBtn('Pasta', () => window.orion.downloadFolder(d.id)));
+      }
+      const row = listItem(d.name, sub, actions);
+      if (d.state === 'progressing') {
+        const bar = el('div', 'bar'); const fill = el('div', 'fill'); fill.style.width = pct + '%';
+        bar.append(fill); row.append(bar);
+      }
+      body.append(row);
+    }
+  } else if (drawer === 'extensions') {
+    body.append(el('p', 'note', 'Instale pela Chrome Web Store (cole a URL ou o ID) ou por arquivo .crx/.zip. ' +
+      'Aviso honesto: o motor suporta parte das extensões do Chrome — algumas (principalmente as que dependem de APIs exclusivas do Chrome) podem não funcionar.'));
+    const row = el('div', 'row');
+    const input = el('input', 'ext-input'); input.placeholder = 'URL ou ID da extensão na Chrome Web Store';
+    const install = actBtn('Instalar', async () => {
+      extMsg = 'Baixando e instalando…'; render(state);
+      try { render(await window.orion.installExtensionStore(input.value)); extMsg = 'Extensão instalada neste perfil.'; }
+      catch (e) { extMsg = 'Não deu: ' + String(e.message || e).replace(/^Error invoking remote method '[^']+': Error: /, ''); }
+      render(state);
+    });
+    row.append(input, install,
+      actBtn('Arquivo .crx/.zip', async () => {
+        try { render(await window.orion.installExtensionFile()); extMsg = 'Extensão instalada neste perfil.'; }
+        catch (e) { extMsg = 'Não deu: ' + String(e.message || e).replace(/^Error invoking remote method '[^']+': Error: /, ''); }
+        render(state);
+      }));
+    body.append(row);
+    if (extMsg) body.append(el('p', 'note', extMsg));
+    if (!s.extensions.length) body.append(el('p', 'empty', 'Nenhuma extensão neste perfil.'));
+    for (const x of s.extensions) body.append(listItem(x.name, (x.version ? 'v' + x.version + ' · ' : '') + x.source + ' · ' + x.id, [
+      actBtn('Remover', () => window.orion.removeExtension(x.id).then(render)),
+    ]));
+  } else if (drawer === 'settings') {
+    const p = s.profiles.find(x => x.id === s.activeProfileId);
+    body.append(el('p', 'note', 'Perfil ativo: ' + (p ? p.name : '') + ' · Orion Navegador v' + s.version));
+    const label = el('label', 'check');
+    const chk = el('input'); chk.type = 'checkbox'; chk.checked = s.trackerBlocking;
+    chk.onchange = () => window.orion.setTrackerBlocking(chk.checked).then(render);
+    label.append(chk, el('span', '', 'Bloquear rastreadores conhecidos neste perfil (lista embutida)'));
+    body.append(label);
+    const upd = s.update;
+    let updText = 'Atualização: ainda não verificada.';
+    if (upd) {
+      if (upd.state === 'downloading') updText = 'Baixando a versão ' + upd.latest + ' em segundo plano… ' + (upd.percent || 0) + '%';
+      else if (upd.state === 'ready') updText = 'Versão ' + upd.latest + ' pronta para instalar (perfis e logins preservados).';
+      else if (upd.state === 'installing') updText = 'Instalando a versão ' + upd.latest + '… o Orion vai fechar e reabrir.';
+      else if (upd.state === 'error') updText = 'Falha na atualização: ' + (upd.reason || '');
+      else if (upd.available) updText = 'Nova versão disponível: ' + upd.latest;
+      else updText = 'Você está na versão mais recente' + (upd.reason ? ' (' + upd.reason + ')' : '') + '.';
+    }
+    body.append(el('p', 'note', updText));
+    const actions = el('div', 'row');
+    actions.append(actBtn('Verificar atualizações', () => window.orion.checkUpdate().then(render)));
+    if (upd && (upd.state === 'ready' || upd.available))
+      actions.append(actBtn('Atualizar agora', () => window.orion.installUpdate().then(render)));
+    if (upd && upd.state === 'ready')
+      actions.append(actBtn('Adiar 1 hora', () => window.orion.postponeUpdate().then(render)));
+    body.append(actions);
+    body.append(el('p', 'note', 'Sobre: Orion Navegador — perfis ilimitados e isolados, painéis Orion integrados. ' +
+      'Atualização silenciosa preserva perfis, logins e dados.'));
+  }
+  box.replaceChildren(head, body);
+}
+
+function openModal(profile) {
+  editingId = profile ? profile.id : null;
+  $('modal-title').textContent = profile ? 'Editar perfil' : 'Novo perfil';
+  $('modal-name').value = profile ? profile.name : '';
+  $('modal-color').value = profile ? profile.color : '#f97316';
+  $('modal-delete').hidden = !profile;
+  $('modal-warn').hidden = true;
+  $('modal-delete').textContent = 'Excluir perfil';
+  $('modal').hidden = false;
+  $('modal-name').focus();
+}
+const closeModal = () => { $('modal').hidden = true; };
+
+$('add-profile').onclick = () => openModal(null);
+$('modal-cancel').onclick = closeModal;
+$('modal-form').onsubmit = (e) => {
+  e.preventDefault();
+  const name = $('modal-name').value.trim() || 'Perfil';
+  const p = editingId ? window.orion.renameProfile(editingId, name, $('modal-color').value)
+                      : window.orion.addProfile(name, $('modal-color').value);
+  p.then(s => { closeModal(); render(s); });
+};
+$('modal-delete').onclick = () => {
+  if ($('modal-warn').hidden) { $('modal-warn').hidden = false; $('modal-delete').textContent = 'Confirmar exclusão'; return; }
+  window.orion.deleteProfile(editingId).then(s => { closeModal(); render(s); });
+};
+$('add-tab').onclick = () => window.orion.addTab().then(render);
+$('back').onclick = () => window.orion.back().then(render);
+$('forward').onclick = () => window.orion.forward().then(render);
+$('reload').onclick = () => window.orion.reload().then(render);
+$('star').onclick = () => window.orion.toggleBookmark().then(render);
+$('zoom-in').onclick = () => window.orion.zoom(0.1).then(render);
+$('zoom-out').onclick = () => window.orion.zoom(-0.1).then(render);
+$('zoom-label').onclick = () => window.orion.zoom(0, true).then(render);
+$('address').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') window.orion.navigate($('address').value).then(render);
+});
+for (const b of document.querySelectorAll('#toolbar button'))
+  b.onclick = () => { drawer = drawer === b.dataset.drawer ? null : b.dataset.drawer; render(state); };
+
+function openFind() {
+  $('find-row').hidden = false; syncChromeHeight();
+  $('find-input').focus(); $('find-input').select();
+}
+function closeFind() {
+  $('find-row').hidden = true; syncChromeHeight();
+  window.orion.stopFind().then(render);
+}
+$('find-input').addEventListener('input', () => window.orion.find($('find-input').value, true).then(render));
+$('find-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') window.orion.find($('find-input').value, !e.shiftKey).then(render);
+  if (e.key === 'Escape') closeFind();
+});
+$('find-next').onclick = () => window.orion.find($('find-input').value, true).then(render);
+$('find-prev').onclick = () => window.orion.find($('find-input').value, false).then(render);
+$('find-close').onclick = closeFind;
+
+document.addEventListener('keydown', (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  const k = e.key.toLowerCase();
+  if (mod && k === 't') { e.preventDefault(); window.orion.addTab().then(render); }
+  else if (mod && k === 'l') { e.preventDefault(); $('address').focus(); $('address').select(); }
+  else if (mod && k === 'f') { e.preventDefault(); openFind(); }
+  else if (mod && k === 'd') { e.preventDefault(); window.orion.toggleBookmark().then(render); }
+  else if (e.key === 'Escape') { closeModal(); if (!$('find-row').hidden) closeFind(); }
+});
+window.orion.onShortcut((k) => {
+  if (k === 'l') { $('address').focus(); $('address').select(); }
+  else if (k === 'f') openFind();
+  else if (k === 'd') window.orion.toggleBookmark().then(render);
+});
+
+// Menu principal ☰ — desenho próprio Orion, teclado e foco visível.
+function toggleMainMenu(force) {
+  const box = $('main-menu');
+  const show = force != null ? force : box.hidden;
+  box.hidden = !show;
+  if (!show) return;
+  const s = state;
+  const item = (label, fn, hint) => {
+    const b = el('button', 'menu-item');
+    b.setAttribute('role', 'menuitem');
+    b.append(el('span', '', label));
+    if (hint) b.append(el('small', '', hint));
+    b.onclick = () => { box.hidden = true; fn(); };
+    return b;
+  };
+  const openDrawer = (name) => () => { drawer = name; render(state); };
+  box.replaceChildren(
+    item('Nova aba', () => window.orion.addTab().then(render), 'Ctrl+T'),
+    item('Nova janela', () => window.orion.newWindow(), 'Ctrl+N'),
+    item('Novo perfil (sem limite)', () => openModal(null)),
+    el('hr'),
+    item('★ Favoritos', openDrawer('bookmarks')),
+    item('🕘 Histórico', openDrawer('history')),
+    item('⬇ Downloads', openDrawer('downloads')),
+    item('🧩 Extensões', openDrawer('extensions')),
+    item('⚙ Configurações do perfil', openDrawer('settings')),
+    el('hr'),
+    item('Zoom: ' + Math.round((s.zoom || 1) * 100) + '%  (+ / − / 100%)', () => {}, ''),
+    item('Buscar na página', openFind, 'Ctrl+F'),
+    item('Imprimir…', () => window.orion.printPage(), 'Ctrl+P'),
+    item('Tela cheia', () => window.orion.fullscreen(), 'F11'),
+    el('hr'),
+    item('Verificar atualizações', () => window.orion.checkUpdate().then(render)),
+    ...(s.update && s.update.state === 'ready'
+      ? [item('Atualizar agora (v' + s.update.latest + ')', () => window.orion.installUpdate().then(render))]
+      : []),
+    item('Sobre o Orion Navegador (v' + s.version + ')', () => window.orion.about()),
+  );
+  const first = box.querySelector('.menu-item');
+  if (first) first.focus();
+}
+$('main-menu-btn').onclick = (e) => { e.stopPropagation(); toggleMainMenu(); };
+document.addEventListener('click', (e) => {
+  if (!$('main-menu').hidden && !$('main-menu').contains(e.target)) $('main-menu').hidden = true;
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') $('main-menu').hidden = true;
+});
+
+window.orion.onState(render);
+window.orion.getState().then(render);
