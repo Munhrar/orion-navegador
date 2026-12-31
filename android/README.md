@@ -150,3 +150,41 @@ Também nesta versão, itens pedidos pelo Daniel:
   Abrir Muse de novo no mesmo perfil oferece **perfil novo isolado**
   (menu: "Nova conta Muse (perfil novo)"), que é como manter várias
   contas Muse num navegador só.
+
+## v0.3.14 — privacidade por padrão (escudo Orion)
+
+Só o que é grátis e funciona no WebView, tudo ligado por padrão e
+desligável em Configurações > Privacidade:
+
+- **Bloqueio de anúncios e rastreadores** antes de carregar
+  (`shouldInterceptRequest`), lista embutida leve de redes de anúncio e
+  medição, sem baixar nada. O próprio site nunca é bloqueado.
+- **Escudo por site** na barra de endereço: contador de bloqueios da
+  página, ligar/desligar o escudo só naquele site (exceção guardada),
+  estado de HTTPS/cookies/GPC.
+- **Cookies de terceiros bloqueados** por padrão.
+- **Forçar HTTPS** (rede local continua em http — painel do Merlin,
+  roteador; site que falhar em HTTPS volta para http uma vez).
+- **Parâmetros de rastreamento removidos** dos links (`utm_*`, `fbclid`,
+  `gclid` etc.), mantendo o resto da URL.
+- **GPC + DNT** enviados na navegação principal e `navigator.
+  globalPrivacyControl` nas páginas. Sub-recursos do WebView não aceitam
+  cabeçalho extra sem proxy — limitação dita, não escondida.
+- **Anti-fingerprinting viável no WebView**: sinais do aparelho nivelados
+  (núcleos/memória/GPU genérica) por injeção pós-carga com proteção contra
+  quebra. Não é farbling de motor; é o que o WebView permite.
+- **Pop-up de cookies escondido**, clicando só em recusar/necessários,
+  nunca em aceitar.
+- **Apagar dados de um site** (cookies, armazenamento e histórico dele,
+  sem sair dos outros logins) e **limpar tudo num toque** no menu
+  (fecha abas e apaga histórico/cookies/cache/armazenamento; perfis,
+  favoritos, atalhos e notas ficam).
+
+Referências e créditos: privacidade por padrão inspirada no **Brave**
+(escudo, bloqueio, anti-fingerprinting, apagar dados de um site);
+limpar tudo num toque, bloquear rastreador antes de carregar, forçar
+HTTPS e esconder pop-up de cookies inspirados no **DuckDuckGo**;
+organização de navegação inspirada no **Vivaldi Android**. Conceitos
+apenas, com identidade Orion própria — sem cópia de código, ícones,
+textos ou marca. E-mail protegido e proteção em outros apps dependem de
+serviço/VPN de terceiros e ficaram fora, por decisão do Daniel.
