@@ -548,7 +548,7 @@ check('extensões num lugar só: sem botão Loja, gaveta com todas as opções',
   assert.ok(html.includes('id="store-banner"'), 'faixa mantida no cabeçalho');
   assert.ok(app.includes("'Instalar no Orion'"), 'faixa Instalar no Orion mantida');
 });
-check('nome de perfil único: criar/renomear numera, antigos duplicados ficam', () => {
+check('nome de perfil único: criar/renomear numera, antigos duplicados renomeiam na abertura', () => {
   const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-test3-'));
   const file3 = path.join(dir3, 'estado.json');
   const u = new Store(file3); // Principal
@@ -568,15 +568,19 @@ check('nome de perfil único: criar/renomear numera, antigos duplicados ficam', 
   assert.equal(u.renameProfile(one.id, '5').name, '5'); // manter o próprio nome
   assert.equal(new Set(u.state.profiles.map(p => p.name.toLowerCase())).size,
     u.state.profiles.length, 'nenhum nome duplicado novo');
-  // Estado antigo com duplicados (print do Daniel): nada é apagado/renomeado
+  // Estado antigo com duplicados: renomeia na abertura, nada é apagado
   const legacy = JSON.parse(fs.readFileSync(file3, 'utf8'));
   legacy.profiles[1].name = '2'; legacy.profiles[2].name = '2';
+  const legacyIds = legacy.profiles.map(p => p.id);
   fs.writeFileSync(file3, JSON.stringify(legacy));
   const back = new Store(file3);
   assert.equal(back.state.profiles.length, legacy.profiles.length);
-  assert.equal(back.state.profiles.filter(p => p.name === '2').length, 2,
-    'duplicados existentes preservados');
-  assert.equal(back.addProfile('2').name, '5', 'novo não vira outro duplicado');
+  assert.deepEqual(back.state.profiles.map(p => p.id), legacyIds, 'ninguém apagado');
+  assert.equal(back.state.profiles.filter(p => p.name === '2').length, 1,
+    'duplicado antigo renomeado já na abertura');
+  assert.equal(new Set(back.state.profiles.map(p => p.name.toLowerCase())).size,
+    back.state.profiles.length, 'todos os nomes únicos ao abrir');
+  assert.equal(back.addProfile('2').name, '6', 'novo não vira outro duplicado');
   fs.rmSync(dir3, { recursive: true, force: true });
   // Formulário avisa antes de salvar, com o nome que será usado
   const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
@@ -716,25 +720,49 @@ check('auditoria: interface — CSP de ícones, menu no topo, gaveta preserva di
 console.log(`\nTotal com auditoria profunda: ${n} testes passaram`);
 
 
-check('print do Daniel: Principal, 1, 2, 2, 3 — limpa só o duplicado vazio', () => {
+check('print do Daniel: Principal, 1, 2, 2, 3 — segundo 2 vira 4 na abertura, dados intactos', () => {
   const { duplicateProfileCleanup, isProfileEmpty, makeProfile } =
     createRequire(import.meta.url)('../src/main/store.js');
-  const principal = makeProfile('Principal');
-  const um = makeProfile('1');
+  // Estado igual ao print, com dados/login nos DOIS "2": era por isso que
+  // nenhuma faixa aparecia (a limpeza só oferecia duplicado vazio).
+  const mk = (name, url) => { const p = makeProfile(name);
+    if (url) { p.tabs[0].url = url;
+      p.history = [{ url, title: 'Muse', at: 1 }];
+      p.bookmarks = [{ url, title: 'Muse', at: 1 }]; } return p; };
+  const profiles = [mk('Principal'), mk('1', 'https://muse.ai/'),
+    mk('2', 'https://muse.ai/'), mk('2', 'https://muse.ai/'), mk('3')];
+  assert.deepEqual(duplicateProfileCleanup(profiles), [],
+    'causa do print: com dados nos dois, a faixa nunca era oferecida');
+  const dirP = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-print-'));
+  const fileP = path.join(dirP, 'estado.json');
+  fs.writeFileSync(fileP, JSON.stringify({ version: 4, profiles,
+    activeProfileId: profiles[1].id,
+    tabOrder: profiles.map(p => p.tabs[0].id), downloads: [], settings: {}, update: {} }));
+  const opened = new Store(fileP);
+  assert.deepEqual(opened.state.profiles.map(p => p.name),
+    ['Principal', '1', '2', '4', '3'], 'segundo "2" vira "4" já na abertura');
+  assert.deepEqual(opened.state.profiles.map(p => p.id),
+    profiles.map(p => p.id), 'ids (sessão/login) preservados, ninguém apagado');
+  const renamed = opened.state.profiles[3];
+  assert.equal(renamed.tabs[0].url, 'https://muse.ai/', 'aba do renomeado intacta');
+  assert.equal(renamed.history.length, 1, 'histórico intacto');
+  assert.equal(renamed.bookmarks.length, 1, 'favoritos intactos');
+  assert.deepEqual(opened.renamedProfiles,
+    [{ id: profiles[3].id, from: '2', to: '4' }]);
+  // Migração gravada em disco: reabrir já vem sem duplicado.
+  const onDisk = JSON.parse(fs.readFileSync(fileP, 'utf8'));
+  assert.deepEqual(onDisk.profiles.map(p => p.name),
+    ['Principal', '1', '2', '4', '3'], 'estado em disco já corrigido');
+  assert.deepEqual(new Store(fileP).state.profiles.map(p => p.name),
+    ['Principal', '1', '2', '4', '3'], 'reabertura estável, sem renomear de novo');
+  fs.rmSync(dirP, { recursive: true, force: true });
+  // Rede de segurança da faixa (duplicado vazio) continua existindo.
   const doisVazio = makeProfile('2');
-  const doisComLogin = makeProfile('2');
-  doisComLogin.tabs[0].url = 'https://muse.ai/';
-  doisComLogin.history = [{ url: 'https://muse.ai/', title: 'Muse', at: 1 }];
-  const tres = makeProfile('3');
-  const groups = duplicateProfileCleanup([principal, um, doisVazio, doisComLogin, tres]);
-  assert.equal(groups.length, 1);
-  assert.equal(groups[0].name, '2');
+  const doisComLogin = mk('2', 'https://muse.ai/');
+  const groups = duplicateProfileCleanup([doisVazio, doisComLogin]);
   assert.equal(groups[0].keepId, doisComLogin.id, 'mantém o 2 com dados/login');
   assert.deepEqual(groups[0].removeIds, [doisVazio.id], 'só o 2 vazio sai');
   assert.equal(isProfileEmpty(doisComLogin), false);
-  // Dois duplicados COM dados: nada é oferecido para apagar.
-  const outro = makeProfile('2'); outro.bookmarks = [{ url: 'https://x.com' }];
-  assert.deepEqual(duplicateProfileCleanup([doisComLogin, outro]), []);
   // Origem fechada: submit travado, requestId idempotente, modal no topo.
   const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
   const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
@@ -745,6 +773,18 @@ check('print do Daniel: Principal, 1, 2, 2, 3 — limpa só o duplicado vazio', 
   assert.ok(main.includes('profileHasLogin'), 'login conferido antes de limpar');
   assert.ok(main.includes('isProfileEmpty(p) && !(await profileHasLogin(pid))'),
     'limpeza revalida vazio + sem login');
+  // Se a faixa existir, ela aparece de verdade: no cabeçalho, empurrando a
+  // view da página para baixo (syncChromeHeight), nunca atrás dela.
+  const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
+  assert.ok(html.indexOf('id="dup-banner"') < html.indexOf('</header>'),
+    'faixa dentro do cabeçalho, acima da página');
+  const dupFn = app.slice(app.indexOf('function renderDupBanner'),
+    app.indexOf('// Faixa "Instalar no Orion"'));
+  assert.ok(dupFn.includes('box.hidden = false;\n  syncChromeHeight()'),
+    'ao mostrar a faixa, a página desce junto');
+  assert.ok(css.includes('#dup-banner[hidden] { display: none !important; }'),
+    'hidden da faixa vence o display flex');
 });
 check('menus sem duplicar: Arquivo/Ajuda só no cabeçalho, ☰ só exibição', () => {
   const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
