@@ -2,9 +2,11 @@
 body { background: #171221; color: #f3efff; overflow: hidden; }
 header { padding: 8px 10px 8px 86px; display: flex; flex-direction: column; gap: 8px;
   background: linear-gradient(90deg, #241543, #171221 55%, #0d2b33); border-bottom: 2px solid #8b5cf6; }
-#profiles-row, #nav-row, #find-row { display: flex; align-items: center; gap: 8px; min-height: 38px; }
+#profiles-row, #tabs-row, #nav-row, #find-row { display: flex; align-items: center; gap: 8px; min-height: 38px; }
+#tabs-row { align-items: stretch; }
 #brand { font-weight: 800; letter-spacing: .04em; color: #ffb37a; }
-#profiles { display: flex; gap: 6px; overflow-x: auto; flex: 1; padding-bottom: 2px; }
+#profiles { display: flex; gap: 6px; overflow-x: auto; flex: 1; padding-bottom: 2px; scrollbar-width: none; }
+#profiles::-webkit-scrollbar { display: none; }
 button { background: #2c1e4d; color: #f3efff; border: 1px solid #57407f; border-radius: 9px;
   padding: 7px 12px; cursor: pointer; font-size: 14px; white-space: nowrap; }
 button:hover { background: #3a2866; }
@@ -18,9 +20,14 @@ button:disabled { opacity: .35; cursor: default; }
   background: #100b1d; color: #fff; padding: 0 16px; font-size: 15px; }
 #star.on { color: #ffb37a; border-color: #f97316; }
 #zoom-label { min-width: 58px; }
-#tabs { display: flex; gap: 5px; overflow-x: auto; flex: 1; }
-.tab { display: flex; align-items: center; gap: 7px; max-width: 210px; }
+/* Abas em linha própria, largura toda: encolhem até o mínimo legível,
+   sem scrollbar visível (nada de abas espremidas ao lado do endereço) */
+#tabs { display: flex; gap: 5px; overflow: hidden; flex: 1 1 auto; min-width: 0; }
+.tab { display: flex; align-items: center; gap: 7px; flex: 1 1 180px; min-width: 72px; max-width: 230px; }
 .tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab .tab-title { flex: 1 1 auto; min-width: 0; text-align: left; }
+#add-tab { flex: none; align-self: center; font-size: 18px; padding: 4px 13px; }
+#add-group { flex: none; align-self: center; }
 .tab.active { background: #46307a; border-color: #06b6d4; }
 .tab.dormant { opacity: .55; }
 .tab .close { padding: 0 3px; }
@@ -75,7 +82,8 @@ button:disabled { opacity: .35; cursor: default; }
 .menu-item small { color: #c9b8ff; }
 
 /* Grupos de abas (desenho Orion) */
-.group-head { display: flex; align-items: center; gap: 7px; font-weight: 700; flex: none; }
+.group-head { display: flex; align-items: center; gap: 7px; font-weight: 700; flex: 0 1 auto; min-width: 0; }
+.group-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-head .gdot { width: 12px; height: 12px; border-radius: 4px; flex: none; }
 .group-head .gcount { background: #100b1d; border-radius: 9px; padding: 0 7px; font-size: 12px; }
 .tab.in-group { border-left: 4px solid var(--gcolor, #f97316); }
@@ -92,14 +100,15 @@ button:disabled { opacity: .35; cursor: default; }
 body.vertical-tabs #tabs { position: fixed; left: 76px; top: var(--chrome-h, 104px); bottom: 0; width: 220px;
   flex-direction: column; overflow-y: auto; overflow-x: hidden; padding: 8px;
   background: linear-gradient(180deg, #1d1333, #171221); border-right: 2px solid #8b5cf6; z-index: 4; }
-body.vertical-tabs .tab, body.vertical-tabs .group-head { max-width: none; width: 100%; justify-content: flex-start; }
+body.vertical-tabs .tab, body.vertical-tabs .group-head { max-width: none; width: 100%; justify-content: flex-start; flex: none; min-height: 40px; }
 body.vertical-tabs .tab.in-group { margin-left: 14px; width: calc(100% - 14px); }
 
 /* Aba com perfil próprio: cor do perfil + ícone (avatar Muse ou favicon) */
 .tab { border-top: 3px solid var(--pcolor, #8b5cf6); }
 .tab .tab-icon { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; flex: none; }
 .tab .pdot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
-.tab .tab-profile { font-size: 11px; color: #c9b8ff; flex: none; max-width: 70px; }
+.tab .tab-profile { font-size: 11px; color: #c9b8ff; flex: 0 1 auto; min-width: 0; max-width: 70px; }
+.tab .close { flex: none; }
 
 /* Gaveta ao lado da página (view própria): barra superior nunca some */
 #toolbar button.active { background: #46307a; border-color: #f97316; }
