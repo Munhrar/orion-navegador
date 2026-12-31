@@ -4,7 +4,9 @@
 ; (HKLM/HKCU Uninstall, DisplayName "Orion Navegador") e os atalhos dos
 ; dois escopos — o instalador recria um único atalho do usuário.
 ; Melhor esforço: sem admin, msiexec/Delete falham em silêncio e o app
-; tenta de novo ao abrir.
+; tenta de novo ao abrir. ATENÇÃO à ordem: customInstall roda DEPOIS de o
+; electron-builder criar os atalhos — apagar sem recriar foi o bug da
+; 0.3.9 (instalou sem atalho). Por isso os CreateShortcut no fim.
 !macro customInstall
   ; Atalhos antigos dos dois escopos
   SetShellVarContext all
@@ -37,4 +39,9 @@
     IntOp $0 $0 + 1
     Goto loop_hkcu
   done_hkcu:
+  ; Recria SEMPRE um único atalho do usuário (área de trabalho + Iniciar),
+  ; apontando para o exe recém-instalado.
+  SetShellVarContext current
+  CreateShortcut "$DESKTOP\Orion Navegador.lnk" "$INSTDIR\Orion Navegador.exe" "" "$INSTDIR\Orion Navegador.exe" 0
+  CreateShortcut "$SMPROGRAMS\Orion Navegador.lnk" "$INSTDIR\Orion Navegador.exe" "" "$INSTDIR\Orion Navegador.exe" 0
 !macroend
