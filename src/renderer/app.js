@@ -514,8 +514,8 @@ function renderSettings(s) {
     if (savedUrls && savedUrls.focused) ta.focus();
     const c2 = card('Página de nova guia');
     note(c2, 'Nova guia do Orion com favoritos e recentes do perfil ' + (profile ? profile.name : '') + '.');
-    c2.append(actBtn('Abrir nova guia agora', () => { window.orion.closeModal();
-      window.orion.addTab().then(render); }));
+    c2.append(actBtn('Abrir nova guia agora', () => { window.orion.addTab().then(render);
+      window.orion.closeModal().catch(() => {}); })); // ação antes de fechar (idem menu …)
   } else if (settingsSection === 'privacidade') {
     const c = card('Privacidade');
     const l = el('label', 'check'); const chk = el('input'); chk.type = 'checkbox';
@@ -758,14 +758,14 @@ function toggleMenu(kind) {
   box.classList.remove('from-menubar');
   box.hidden = false;
   const s = state;
-  const close = () => { box.hidden = true; openMenuKind = null; window.orion.closeModal(); };
+  const close = () => { box.hidden = true; openMenuKind = null; window.orion.closeModal().catch(() => {}); };
   const item = (label, fn, hint, disabled) => {
     const b = el('button', 'menu-item');
     b.setAttribute('role', 'menuitem');
     b.disabled = !!disabled;
     b.append(el('span', '', label));
     if (hint) b.append(el('small', '', hint));
-    b.onclick = () => { close(); fn(); };
+    b.onclick = () => { fn(); close(); }; // ação antes de fechar: fechar destrói esta view e o IPC da ação seria rejeitado
     return b;
   };
   const head = (t) => el('div', 'menu-head', t);
@@ -781,7 +781,7 @@ function toggleMenu(kind) {
     zLabel.textContent = Math.round((st.zoom || 1) * 100) + '%'; });
   zPlus.onclick = () => window.orion.zoom(0.1).then(st => { render(st);
     zLabel.textContent = Math.round((st.zoom || 1) * 100) + '%'; });
-  zFull.onclick = () => { close(); window.orion.fullscreen(); };
+  zFull.onclick = () => { window.orion.fullscreen(); close(); };
   zoomRow.append(el('span', '', 'Zoom'), zMinus, zLabel, zPlus, zFull);
   const others = s.tabs.filter(t => t.id !== s.activeTabId);
   // Categorias claras, cada item na sua, sem solto nem duplicado:
