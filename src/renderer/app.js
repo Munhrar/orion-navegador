@@ -97,15 +97,22 @@ function render(s) {
 }
 
 
-// Migração segura: perfil duplicado VAZIO (sem login/dados) pode ser
+// Rede de segurança: nome duplicado já é renomeado na abertura (main);
+// se ainda assim surgir duplicado VAZIO (sem login/dados), ele pode ser
 // limpo com um clique; perfil com dados nunca é apagado por aqui.
-let dupDismissed = false, dupBusy = false;
+// A faixa fica no cabeçalho e syncChromeHeight() empurra a view da página
+// para baixo dela — nunca escondida atrás da página.
+let dupDismissed = false, dupBusy = false, dupSig = '';
 function renderDupBanner(s) {
   const box = $('dup-banner');
   if (!box || drawerMode || modalMode) return;
   const groups = s.duplicateCleanup || [];
   const total = groups.reduce((n, g) => n + g.removeIds.length, 0);
-  if (!total || dupDismissed) { box.hidden = true; return; }
+  const sig = [total, dupDismissed, dupBusy,
+    groups.map(g => g.name + ':' + g.removeIds.join(',')).join('|')].join('|');
+  if (sig === dupSig && box.hidden === (!total || dupDismissed)) return;
+  dupSig = sig;
+  if (!total || dupDismissed) { box.hidden = true; syncChromeHeight(); return; }
   const names = groups.map(g => '“' + g.name + '”').join(', ');
   const text = el('span', 'banner-text',
     'Há ' + total + ' perfil(is) duplicado(s) vazio(s) (' + names
@@ -113,11 +120,13 @@ function renderDupBanner(s) {
   const yes = el('button', 'banner-install', dupBusy ? 'Limpando…' : 'Limpar duplicados vazios');
   yes.disabled = dupBusy;
   yes.onclick = async () => { dupBusy = true; renderDupBanner(state);
-    try { render(await window.orion.cleanupDuplicates()); } finally { dupBusy = false; } };
+    try { render(await window.orion.cleanupDuplicates()); }
+    finally { dupBusy = false; if (state) renderDupBanner(state); } };
   const no = el('button', '', 'Agora não');
-  no.onclick = () => { dupDismissed = true; box.hidden = true; syncChromeHeight(); };
+  no.onclick = () => { dupDismissed = true; dupSig = ''; box.hidden = true; syncChromeHeight(); };
   box.replaceChildren(el('span', 'banner-icon', '👥'), text, yes, no);
   box.hidden = false;
+  syncChromeHeight(); // cabeçalho cresce e a página desce: faixa visível
 }
 
 // Faixa "Instalar no Orion": na página de uma extensão da loja, um clique

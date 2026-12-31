@@ -144,7 +144,7 @@ body.modal-mode #modal-form, body.modal-mode #group-form {
 #store-banner, #dup-banner { display: flex; align-items: center; gap: 10px; min-height: 44px;
   padding: 6px 10px; border-radius: 11px; background: linear-gradient(90deg, #3b2566, #123a44);
   border: 1px solid #06b6d4; }
-#store-banner[hidden], #dup-banner[hidden] { display: none; }
+#store-banner[hidden], #dup-banner[hidden] { display: none !important; }
 #store-banner .banner-icon, #dup-banner .banner-icon { font-size: 20px; }
 #store-banner .banner-text, #dup-banner .banner-text { flex: 1; font-size: 14px; }
 #store-banner .banner-install, #dup-banner .banner-install { background: #f97316; border-color: #f97316; color: #1c0f02;
