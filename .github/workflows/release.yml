@@ -168,5 +168,5 @@ jobs:
           else
             extra=""
             if [[ "$RASCUNHO" == "true" ]]; then extra="--draft"; fi
-            gh release create "$TAG" instaladores/* --title "Orion Navegador $VERSION" --notes-file notas.md $extra
+            gh release create "$TAG" instaladores/* --target "$GITHUB_SHA" --title "Orion Navegador $VERSION" --notes-file notas.md $extra
           fi
