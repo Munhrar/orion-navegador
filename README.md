@@ -64,6 +64,13 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 - Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
 - Android em `android/` (adiantado a pedido do Daniel): perfis ilimitados, minSdk 21, matriz de compatibilidade em `android/README.md`; APK pelo workflow Build Android. Sem gerenciador de senhas (Fase 2) e sem sincronização (pelo meio do próprio usuário) ainda.
 - Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
+## Novidades da v0.3.10
+
+- **Atalho na área de trabalho garantido**: o instalador NSIS apagava o atalho que ele mesmo acabava de criar (customInstall roda depois) e não recriava — agora recria sempre um único atalho do usuário (área de trabalho + menu Iniciar), e ao abrir o app confere de novo: nenhum → cria; duplicado público × usuário → fica um só; alvo antigo → atualiza para o exe atual.
+- **Fixar na barra de tarefas**: na primeira abertura de cada versão o Orion oferece com a instrução exata (botão direito no ícone na barra → “Fixar na barra de tarefas” — o Windows não deixa o app se fixar sozinho), com opção “Não mostrar de novo”.
+- **× da aba/perfil fecha de verdade**: a ação roda já no apertar (pointerdown), sem o arrasto da aba nem re-renderização engolirem o clique, e sem executar duas vezes no mesmo gesto. Fechar a última aba ou o único perfil aberto fecha o Orion (preservando login/dados; a próxima abertura recria a aba inicial) em vez de recriar uma “Nova aba” idêntica ou bloquear o ×.
+- **Configurações direto no menu …**: clicar em Configurações abre a tela cheia na hora, sem submenu de um item só; fechar o menu não fecha mais as Configurações recém-abertas.
+
 ## Novidades da v0.3.9
 
 - **Menu … com submenu**: categorias à esquerda, opções da categoria ao lado (hover/clique/foco), sem lista longa rolável.
