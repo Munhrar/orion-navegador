@@ -5,5 +5,19 @@
         <item name="android:statusBarColor">#17102B</item>
         <item name="android:navigationBarColor">#17102B</item>
         <item name="android:colorAccent">#FF8A00</item>
+        <item name="android:buttonStyle">@style/Widget.Orion.Button</item>
+        <item name="android:editTextStyle">@style/Widget.Orion.EditText</item>
+    </style>
+    <!-- Sem maiúsculas forçadas nem largura mínima gigante do Button padrão
+         (prints da 0.3.11: PRINCIPAL/+ PERFIL enormes e cortados). -->
+    <style name="Widget.Orion.Button" parent="android:Widget.Material.Button">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+    <style name="Widget.Orion.EditText" parent="android:Widget.Material.EditText">
+        <item name="android:textSize">15sp</item>
+        <item name="android:minHeight">48dp</item>
     </style>
 </resources>
