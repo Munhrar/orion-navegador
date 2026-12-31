@@ -127,4 +127,110 @@ function compareVersions(a, b) {
   return 0;
 }
 
-module.exports = { TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };
+
+// --- Ícone da aba: favicon do site; no Muse, avatar da assistente ---
+// Só aceita https ou data:image (nada de blob/file/javascript vindos da página).
+function sanitizeIconUrl(url) {
+  const s = String(url || '').trim();
+  if (!s || s.length > 262144) return null;
+  if (/^https:\/\/[^\s]+$/i.test(s)) return s;
+  if (/^data:image\/(png|jpe?g|gif|webp|svg\+xml);/i.test(s)) return s;
+  return null;
+}
+function isMuseUrl(url) {
+  const host = hostOf(url);
+  return host === 'muse.ai' || host.endsWith('.muse.ai');
+}
+// Escolhe o avatar entre candidatos coletados do DOM (metadados, sem credenciais).
+// Retorna a URL do melhor candidato ou null (aí vale o favicon).
+function chooseAvatarCandidate(candidates, pageUrl) {
+  if (!isMuseUrl(pageUrl) || !Array.isArray(candidates)) return null;
+  let best = null, bestScore = 40; // limiar: sem sinal forte de avatar, fica o favicon
+  for (const c of candidates.slice(0, 120)) {
+    if (!c) continue;
+    const src = sanitizeIconUrl(c.src);
+    if (!src) continue;
+    const w = Number(c.width) || 0, h = Number(c.height) || 0;
+    const nw = Number(c.naturalWidth) || 0;
+    if (w > 220 || h > 220 || (w && w < 14) || (h && h < 14)) continue;
+    const hint = [c.alt, c.className, c.id, c.ariaLabel, src].join(' ').toLowerCase();
+    if (/logo|icon|sprite|emoji|badge|favicon/.test(hint) && !/avatar/.test(hint)) continue;
+    let score = 0;
+    if (/avatar/.test(hint)) score += 55;
+    if (/profile|perfil|foto|photo|picture/.test(hint)) score += 30;
+    if (c.inHeader) score += 15;
+    if (w && h && Math.abs(w - h) <= Math.max(4, w * 0.2)) score += 15;
+    if (w >= 24 && w <= 110) score += 20; else if (w >= 16 && w <= 170) score += 8;
+    if (nw >= 48) score += 10;
+    if (c.rounded) score += 10;
+    if (score > bestScore) { bestScore = score; best = src; }
+  }
+  return best;
+}
+// Ícone exibido na aba: avatar coletado (Muse) tem prioridade; senão, favicon.
+function pickTabIcon(tab) {
+  if (!tab) return null;
+  return sanitizeIconUrl(tab.icon) || sanitizeIconUrl(tab.favicon) || null;
+}
+// Script executado NA página do Muse (só leitura do DOM, nada é enviado para fora):
+// coleta metadados das imagens para chooseAvatarCandidate decidir no processo principal.
+const AVATAR_PROBE_SCRIPT = `(function () {
+  try {
+    var out = [];
+    var imgs = document.images || [];
+    for (var i = 0; i < imgs.length && out.length < 80; i++) {
+      var img = imgs[i];
+      var src = img.currentSrc || img.src || '';
+      if (!src || src.indexOf('blob:') === 0) continue;
+      var r = img.getBoundingClientRect ? img.getBoundingClientRect() : { width: 0, height: 0 };
+      var el = img, inHeader = false;
+      for (var d = 0; d < 6 && el; d++) {
+        var tag = (el.tagName || '').toLowerCase();
+        if (tag === 'header' || tag === 'nav' || tag === 'aside') { inHeader = true; break; }
+        el = el.parentElement;
+      }
+      var radius = '';
+      try { radius = getComputedStyle(img).borderRadius || ''; } catch (e) {}
+      out.push({ src: src, alt: img.alt || '', className: String(img.className || ''),
+        id: img.id || '', ariaLabel: img.getAttribute ? (img.getAttribute('aria-label') || '') : '',
+        width: Math.round(r.width), height: Math.round(r.height),
+        naturalWidth: img.naturalWidth || 0, inHeader: inHeader,
+        rounded: /50%|999|100%/.test(radius) });
+    }
+    return out;
+  } catch (e) { return []; }
+})()`;
+
+
+// Layout das views: barra superior (chromeH) nunca muda ao abrir painel/gaveta;
+// painel abre à direita e gaveta à esquerda, AO LADO da página — a área visível
+// da página encolhe e o conteúdo (nova aba) recentraliza nela. Fechar volta
+// exatamente aos bounds originais.
+function computeLayout({ width, height, chromeH, contentLeft, panelOpen, drawerOpen }) {
+  const w = Math.max(0, width | 0), h = Math.max(0, height | 0);
+  const top = Math.min(h, Math.max(0, chromeH | 0));
+  const left = Math.min(w, Math.max(0, contentLeft | 0));
+  const avail = Math.max(0, w - left);
+  const minPage = Math.min(320, avail);
+  let panelW = panelOpen ? 420 : 0;
+  let drawerW = drawerOpen ? 380 : 0;
+  // Janela estreita: painel/gaveta encolhem antes de espremer a página.
+  const excess = panelW + drawerW + minPage - avail;
+  if (excess > 0) {
+    const cutPanel = Math.min(excess, Math.max(0, panelW - 240));
+    panelW -= cutPanel;
+    drawerW -= Math.min(excess - cutPanel, Math.max(0, drawerW - 240));
+    const still = panelW + drawerW + minPage - avail;
+    if (still > 0) { panelW = Math.max(0, panelW - still); }
+    const still2 = panelW + drawerW + minPage - avail;
+    if (still2 > 0) { drawerW = Math.max(0, drawerW - still2); }
+  }
+  const pageH = Math.max(0, h - top);
+  return {
+    tab: { x: left + drawerW, y: top, width: Math.max(0, avail - drawerW - panelW), height: pageH },
+    drawer: drawerOpen ? { x: left, y: top, width: drawerW, height: pageH } : null,
+    panel: panelOpen ? { x: w - panelW, y: top, width: panelW, height: pageH } : null,
+  };
+}
+
+module.exports = { computeLayout, sanitizeIconUrl, isMuseUrl, chooseAvatarCandidate, pickTabIcon, AVATAR_PROBE_SCRIPT, TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };

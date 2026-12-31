@@ -94,30 +94,45 @@ const shQuote = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
 
 // Script que espera o Orion fechar, instala em silêncio e reabre.
 // Só apaga o instalador temporário; perfis/logins (userData) nunca são tocados.
-function buildInstallScript({ platform, installer, exePath, pid, appImagePath }) {
+function buildInstallScript({ platform, installer, exePath, pid, appImagePath, logPath }) {
+  const log = logPath || path.join(path.dirname(installer), 'atualizacao.log');
   if (platform === 'win32') {
     const isMsi = installer.toLowerCase().endsWith('.msi');
-    const cmd = isMsi
-      ? `Start-Process msiexec.exe -ArgumentList '/i', ${psQuote(installer)}, '/qn', '/norestart' -Wait`
-      : `Start-Process ${psQuote(installer)} -ArgumentList '/S' -Wait`;
+    const installerName = path.win32.basename(installer).replace(/\.exe$/i, '');
+    const run = isMsi
+      ? `$p = Start-Process msiexec.exe -ArgumentList '/i', ${psQuote(installer)}, '/qn', '/norestart' -PassThru; $p.WaitForExit(); Log ('msiexec saiu com ' + $p.ExitCode)`
+      : `$p = Start-Process ${psQuote(installer)} -ArgumentList '/S' -PassThru; $p.WaitForExit(); Log ('instalador saiu com ' + $p.ExitCode)`;
     return [
-      `$ErrorActionPreference = 'SilentlyContinue'`,
-      `while (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 400 }`,
-      cmd,
-      `Remove-Item -LiteralPath ${psQuote(installer)} -Force`,
-      `Start-Process ${psQuote(exePath)}`,
+      `$ErrorActionPreference = 'Continue'`,
+      `$log = ${psQuote(log)}`,
+      `function Log($m) { try { Add-Content -LiteralPath $log -Value ((Get-Date -Format o) + ' ' + $m) } catch {} }`,
+      `Log 'launcher iniciado; aguardando o Orion fechar'`,
+      `$deadline = (Get-Date).AddMinutes(2)`,
+      `while ((Get-Process -Id ${pid} -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 400 }`,
+      `try { ${run} } catch { Log ('erro no instalador: ' + $_.Exception.Message) }`,
+      // NSIS assistido pode gerar processo filho: espera ele sumir antes de reabrir/apagar.
+      `$deadline = (Get-Date).AddMinutes(5)`,
+      `while ((Get-Process -Name ${psQuote(installerName)} -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }`,
+      `$candidates = @(${psQuote(exePath)}, (Join-Path $env:LOCALAPPDATA 'Programs\\Orion Navegador\\Orion Navegador.exe'), (Join-Path $env:ProgramFiles 'Orion Navegador\\Orion Navegador.exe'))`,
+      `$opened = $false`,
+      `for ($i = 0; $i -lt 30 -and -not $opened; $i++) { foreach ($exe in $candidates) { if ($exe -and (Test-Path -LiteralPath $exe)) { try { Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe); Log ('reaberto: ' + $exe); $opened = $true; break } catch { Log ('falha ao reabrir ' + $exe + ': ' + $_.Exception.Message) } } }; if (-not $opened) { Start-Sleep -Seconds 1 } }`,
+      `if (-not $opened) { Log 'ERRO: executável não encontrado para reabrir' }`,
+      `Remove-Item -LiteralPath ${psQuote(installer)} -Force -ErrorAction SilentlyContinue`,
+      `Log 'launcher concluído'`,
     ].join('\n');
   }
   if (platform === 'linux' && appImagePath) {
     return [
       '#!/bin/sh',
+      `log=${shQuote(log)}; echo "$(date -Is) launcher iniciado" >> "$log" 2>/dev/null`,
       `while kill -0 ${pid} 2>/dev/null; do sleep 0.4; done`,
       `cp ${shQuote(installer)} ${shQuote(appImagePath + '.new')} && chmod +x ${shQuote(appImagePath + '.new')} && mv ${shQuote(appImagePath + '.new')} ${shQuote(appImagePath)}`,
       `rm -f ${shQuote(installer)}`,
-      `nohup ${shQuote(appImagePath)} >/dev/null 2>&1 &`,
+      `nohup ${shQuote(appImagePath)} >>"$log" 2>&1 &`,
+      `echo "$(date -Is) reaberto: ${appImagePath}" >> "$log" 2>/dev/null`,
     ].join('\n');
   }
-  return null; // .deb/macOS: instalação manual assistida (documentado)
+  return null;
 }
 
 function launchInstaller(opts) {
@@ -126,7 +141,8 @@ function launchInstaller(opts) {
   if (opts.platform === 'win32') {
     const file = path.join(path.dirname(opts.installer), 'instalar-atualizacao.ps1');
     fs.writeFileSync(file, script);
-    spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file],
+    // cmd start desvincula do processo pai: o launcher sobrevive ao app.quit().
+    spawn('cmd.exe', ['/c', 'start', '', '/min', 'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', file],
       { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   } else {
     const file = path.join(path.dirname(opts.installer), 'instalar-atualizacao.sh');

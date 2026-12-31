@@ -24,7 +24,7 @@
     <button id="zoom-label" title="Zoom (clique para voltar a 100%)">100%</button>
     <button id="zoom-in" title="Aumentar zoom" aria-label="Aumentar zoom">+</button>
     <div id="tabs" role="tablist" aria-label="Abas"></div>
-    <button id="add-tab" title="Nova aba (Ctrl+T)">+</button>
+    <button id="add-tab" title="Nova aba no perfil da aba atual (Ctrl+T) — botão direito numa aba troca o perfil dela">+</button>
     <button id="add-group" title="Novo grupo de abas">▦ Grupo</button>
     <button id="main-menu-btn" title="Menu do Orion" aria-label="Menu do Orion" aria-haspopup="menu">☰</button>
   </div>
@@ -35,16 +35,16 @@
     <button id="find-next" title="Próximo">↓</button>
     <button id="find-close" title="Fechar busca (Esc)">×</button>
   </div>
-  <div id="drawer" hidden></div>
 </header>
 <nav id="sidebar" aria-label="Painéis Orion"></nav>
 <div id="toolbar">
-  <button data-drawer="bookmarks" title="Favoritos">★</button>
-  <button data-drawer="history" title="Histórico">🕘</button>
-  <button data-drawer="downloads" title="Downloads">⬇</button>
-  <button data-drawer="extensions" title="Extensões">🧩</button>
-  <button data-drawer="settings" title="Configurações do perfil">⚙</button>
+  <button data-drawer="bookmarks" title="Favoritos" aria-label="Favoritos"><span class="panel-icon">★</span><span class="panel-label">Favoritos</span></button>
+  <button data-drawer="history" title="Histórico" aria-label="Histórico"><span class="panel-icon">🕘</span><span class="panel-label">Histórico</span></button>
+  <button data-drawer="downloads" title="Downloads" aria-label="Downloads"><span class="panel-icon">⬇</span><span class="panel-label">Downloads</span></button>
+  <button data-drawer="extensions" title="Extensões" aria-label="Extensões"><span class="panel-icon">🧩</span><span class="panel-label">Extensões</span></button>
+  <button data-drawer="settings" title="Configurações do perfil" aria-label="Configurações do perfil"><span class="panel-icon">⚙</span><span class="panel-label">Config.</span></button>
 </div>
+<div id="drawer" hidden></div>
 <div id="main-menu" role="menu" hidden></div>
 <div id="modal" hidden>
   <form id="modal-form">
