@@ -9,8 +9,8 @@ android {
         applicationId = "com.orion.navegador"
         minSdk = 21
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.3.13"
+        versionCode = 14
+        versionName = "0.3.14"
     }
     // Assinatura ESTÁVEL (correção 0.3.13): APK debug do GitHub Actions usa
     // chave debug efêmera do runner — muda a cada build e o Android recusa
