@@ -9,8 +9,8 @@ android {
         applicationId = "com.orion.navegador"
         minSdk = 21
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.3.11"
+        versionCode = 12
+        versionName = "0.3.12"
     }
     buildTypes { release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
