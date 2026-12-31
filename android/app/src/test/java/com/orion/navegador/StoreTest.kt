@@ -215,6 +215,33 @@ class StoreTest {
         val back = Store.fromJson(s.toJson())
         assertEquals(-16777216, back.profiles[0].color and -16777216)
     }
+    @Test fun atalhosPadraoRemovidosSoOrionMusic() {
+        val s = Store(); val p = s.createProfile("A", 0)
+        assertEquals(listOf("Orion Music"), s.shortcuts[p.id]!!.map { it.title })
+        // migração: estado antigo com os 6 atalhos padrão perde os 6, ganha o Music
+        val old = Store(); val op = old.createProfile("A", 0)
+        old.shortcuts[op.id] = old.legacyDefaultShortcuts().toMutableList()
+        val back = Store.fromJson(old.toJson())
+        assertEquals(listOf(Store.MUSIC_URL), back.shortcuts[op.id]!!.map { it.url })
+    }
+    @Test fun nomeDaIaNaAbaClaude() {
+        assertEquals("Mirajane", Store.assistantNameFromTitle("Conversa — Mirajane", "https://muse.ai/chat"))
+        assertEquals("Freya", Store.assistantNameFromTitle("Conversa — Freya", "https://muse.ai/"))
+        assertEquals(null, Store.assistantNameFromTitle("Conversa — Mirajane", "https://example.com"))
+        val s = Store(); val p = s.createProfile("A", 0)
+        val tab = s.newTab(p.id, "https://muse.ai"); tab.assistantName = "Mirajane"
+        assertEquals("Mirajane", Store.tabDisplayTitle(tab))
+        val back = Store.fromJson(s.toJson())
+        assertEquals("Mirajane", back.tabs[0].assistantName)
+        s.setTabProfile(tab.id, s.createProfile("B", 0).id)
+        assertEquals(null, tab.assistantName) // outra conta, outro nome
+    }
+    @Test fun configuracoes0313() {
+        val s = Store(); s.createProfile("A", 0)
+        s.settings.warpOnStart = true
+        assertTrue(Store.fromJson(s.toJson()).settings.warpOnStart)
+        assertTrue(Store.isNewer("v0.3.13", "0.3.12"))
+    }
     @Test fun configuracoes0312() {
         val s = Store(); s.createProfile("A", 0)
         s.settings.showShortcuts = false; s.settings.pinExtensions = false
