@@ -251,3 +251,78 @@ class StoreTest {
         assertTrue(Store.isNewer("v0.3.12", "0.3.11"))
     }
 }
+
+class PrivacyTest {
+    @Test fun escudoLigadoPorPadrao() {
+        val st = Settings()
+        assertTrue(st.blockTrackers); assertTrue(st.blockThirdPartyCookies)
+        assertTrue(st.upgradeHttps); assertTrue(st.stripTrackingParams)
+        assertTrue(st.globalPrivacyControl); assertTrue(st.antiFingerprint)
+        assertTrue(st.hideCookiePopups)
+    }
+    @Test fun bloqueioAnuncioRastreadorTerceiro() {
+        assertTrue(Store.shouldBlock("pagead2.googlesyndication.com", "noticias.com", true, false))
+        assertTrue(Store.shouldBlock("www.google-analytics.com", "loja.com", true, false))
+        assertTrue(Store.shouldBlock("connect.facebook.net", "blog.com", true, false))
+        // próprio site nunca bloqueia; escudo desligado/exceção não bloqueia
+        assertFalse(Store.shouldBlock("noticias.com", "noticias.com", true, false))
+        assertFalse(Store.shouldBlock("cdn.noticias.com", "noticias.com", true, false))
+        assertFalse(Store.shouldBlock("doubleclick.net", "noticias.com", false, false))
+        assertFalse(Store.shouldBlock("doubleclick.net", "noticias.com", true, true))
+        assertFalse(Store.shouldBlock("cdn.example.com", "noticias.com", true, false))
+    }
+    @Test fun limparParametrosDeRastreamento() {
+        assertEquals("https://loja.com/p?id=9",
+            Store.stripTrackingParams("https://loja.com/p?utm_source=x&id=9&fbclid=abc"))
+        assertEquals("https://loja.com/p#fim",
+            Store.stripTrackingParams("https://loja.com/p?gclid=1&utm_medium=m#fim"))
+        assertEquals("https://loja.com/p?a=1&b=2",
+            Store.stripTrackingParams("https://loja.com/p?a=1&b=2"))
+    }
+    @Test fun forcarHttpsMenosRedeLocal() {
+        assertEquals("https://example.com/x", Store.upgradeToHttps("http://example.com/x"))
+        assertEquals("http://127.0.0.1:8973/", Store.upgradeToHttps("http://127.0.0.1:8973/"))
+        assertEquals("http://192.168.0.1/", Store.upgradeToHttps("http://192.168.0.1/"))
+        assertEquals("http://localhost:8080/", Store.upgradeToHttps("http://localhost:8080/"))
+    }
+    @Test fun gpcECabecalhos() {
+        assertEquals("1", Store.privacyHeaders(Settings())["Sec-GPC"])
+        assertTrue(Store.privacyHeaders(Settings(globalPrivacyControl = false)).isEmpty())
+        assertTrue(Store.FINGERPRINT_JS.contains("globalPrivacyControl"))
+        assertTrue(Store.COOKIE_POPUP_JS.contains("recusar"))
+    }
+    @Test fun excecaoPorSitePersiste() {
+        val s = Store(); s.createProfile("P", 0)
+        s.setShieldOffFor("www.Exemplo.com", true)
+        assertTrue(s.isShieldOffFor("exemplo.com"))
+        val back = Store.fromJson(s.toJson())
+        assertTrue(back.isShieldOffFor("exemplo.com"))
+        back.setShieldOffFor("exemplo.com", false)
+        assertFalse(back.isShieldOffFor("exemplo.com"))
+    }
+    @Test fun limparTudoMantemPerfilEFavorito() {
+        val s = Store(); val p = s.createProfile("P", 0)
+        s.newTab(p.id, "https://a.com"); s.newTab(p.id, "https://b.com")
+        s.addFavorite(p.id, "A", "https://a.com")
+        s.addHistory(p.id, "A", "https://a.com")
+        val removed = s.clearAllBrowsingData()
+        assertEquals(2, removed.size); assertEquals(1, s.tabs.size)
+        assertEquals(Store.HOME, s.tabs[0].url)
+        assertEquals(0, s.history[p.id]?.size); assertEquals(1, s.favorites[p.id]?.size)
+        assertEquals(1, s.profiles.size)
+    }
+    @Test fun apagarHistoricoDeUmSite() {
+        val s = Store(); val p = s.createProfile("P", 0)
+        s.addHistory(p.id, "A", "https://loja.com/1")
+        s.addHistory(p.id, "B", "https://outra.com/2")
+        assertEquals(1, s.removeHistoryHost(p.id, "loja.com"))
+        assertEquals(1, s.history[p.id]?.size)
+    }
+    @Test fun configuracoesPrivacidadePersistem() {
+        val s = Store(); s.createProfile("P", 0)
+        s.settings.upgradeHttps = false; s.settings.hideCookiePopups = false
+        val back = Store.fromJson(s.toJson())
+        assertFalse(back.settings.upgradeHttps); assertFalse(back.settings.hideCookiePopups)
+        assertTrue(back.settings.blockTrackers)
+    }
+}
