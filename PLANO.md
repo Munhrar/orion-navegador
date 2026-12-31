@@ -113,3 +113,20 @@ WebView do aparelho não suporta multi-profile. Matriz de compatibilidade e limi
 release como `OrionNavegador-android.apk`) — é esse o link para o celular do Daniel.
 
 Decisão do Daniel (31/12/2026): abas agrupáveis estilo Vivaldi (conceito, desenho original Orion) no desktop e no Android — grupos com nome/cor por perfil, recolher/expandir, fechar grupo, arrastar aba para o grupo e abas verticais opcionais no desktop. Implementado na cópia `orion-navegador-abas/` para fundir após o lançamento.
+
+## Adendo v0.3.1 (correção de reabertura pós-atualização e atalhos) / v0.3.0 — aba com perfil próprio (2026-12-31)
+
+Pedido do Daniel: 10 abas com 10 logins diferentes lado a lado, como um
+navegador em cada aba. Implementado desktop e Android:
+
+- Cada aba guarda `profileId`; a barra mostra abas de todos os perfis juntas
+  (ordem global), com cor/nome do perfil em cada aba. Desktop: view na
+  `session partition` do perfil da aba. Android: WebView no `ProfileStore`
+  do perfil da aba.
+- Nova aba nasce no perfil da aba ativa; menu da aba troca o perfil dela
+  (descarta a view/WebView e recarrega na nova sessão, avatar limpo) e abre
+  nova aba em outro perfil. Grupos continuam por perfil.
+- Ícone da aba: favicon do site; em muse.ai, coleta genérica e segura do
+  avatar da assistente no DOM da página carregada (só metadados de `img`,
+  pontuação por alt/classe/tamanho/formato, só https/data:image), com
+  reconferência periódica e fallback para favicon. Nada é enviado para fora.

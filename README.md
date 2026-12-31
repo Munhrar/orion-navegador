@@ -1,4 +1,4 @@
-<p align="center"><img src="brand/orion-navegador-icon-512.png" width="160" alt="Orion Navegador"></p>
+![Orion Navegador](banner.png)
 
 # Orion Navegador
 
@@ -63,6 +63,23 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 - Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
 - Android em `android/` (adiantado a pedido do Daniel): perfis ilimitados, minSdk 21, matriz de compatibilidade em `android/README.md`; APK pelo workflow Build Android. Sem gerenciador de senhas (Fase 2) e sem sincronização (pelo meio do próprio usuário) ainda.
 - Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
+## Novidades da v0.3.1
+
+- Atualização silenciosa reabre o Orion ao terminar (launcher com log em `updates/atualizacao.log` e novas tentativas).
+- Instalador Windows cria atalho no desktop e no menu Iniciar; atualização silenciosa mantém/recria os atalhos.
+
+## Novidades da v0.3.0
+
+- **Aba com perfil próprio**: abas de perfis diferentes abertas lado a lado na mesma
+  janela, cada uma na sessão/login do seu perfil (ex.: 10 abas, 10 contas Muse).
+  Nova aba nasce no perfil da aba atual; botão direito (toque longo no Android)
+  troca o perfil da aba — recarrega na nova sessão — ou abre nova aba em outro
+  perfil. Cor e nome do perfil aparecem em cada aba.
+- **Ícone da aba**: favicon do site; no Muse (muse.ai), a foto de avatar da
+  assistente exibida na página vira o ícone da aba (coleta só de leitura no DOM
+  da própria aba, sem credenciais e sem enviar nada para fora), atualizando ao
+  trocar de conversa/avatar, com fallback para o favicon.
+
 ## Novidades da v0.2.1
 
 - Abas agrupáveis com nome e cor por perfil, recolher/expandir e abas verticais opcionais.
