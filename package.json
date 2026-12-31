@@ -1,4 +1,5 @@
 {
+  "author": {"name": "Munhrar", "email": "Munhrar@users.noreply.github.com"},
   "build": {
     "appId": "com.orion.navegador",
     "directories": {
