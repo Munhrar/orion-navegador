@@ -276,8 +276,8 @@ function renderDrawer() {
     }
   } else if (drawer === 'extensions') {
     const errText = e => 'Não deu: ' + String(e.message || e).replace(/^Error invoking remote method '[^']+': Error: /, '');
-    body.append(el('p', 'note', 'Jeito fácil: abra a loja, entre na página da extensão e clique em “Instalar no Orion” na faixa que aparece no topo. ' +
-      'Também dá para colar o endereço da página dela ou instalar por arquivo .crx/.zip. ' +
+    body.append(el('p', 'note', 'Tudo de extensões fica aqui: abra a loja, instale a extensão da página aberta, cole URL/ID ou use um arquivo .crx/.zip. ' +
+      'Na página de uma extensão também aparece a faixa “Instalar no Orion” no topo. ' +
       'Aviso honesto: o motor suporta parte das extensões do Chrome — algumas (principalmente as que dependem de APIs exclusivas do Chrome) podem não funcionar.'));
     const storeRow = el('div', 'row');
     storeRow.append(actBtn('🛒 Abrir a Chrome Web Store', () => window.orion.openExtensionStore().then(render),
@@ -387,7 +387,6 @@ $('modal-delete').onclick = () => {
   if ($('modal-warn').hidden) { $('modal-warn').hidden = false; $('modal-delete').textContent = 'Confirmar exclusão'; return; }
   window.orion.deleteProfile(editingId).then(s => { closeModal(); render(s); });
 };
-$('store-btn').onclick = () => window.orion.openExtensionStore().then(render);
 $('add-tab').onclick = () => window.orion.addTab().then(render);
 $('add-group').onclick = () => openGroupModal({});
 $('group-cancel').onclick = closeGroupModal;
@@ -456,59 +455,80 @@ window.orion.onShortcut((k) => {
   else if (k === 'escape') closeFind(); // Esc com foco na página (motor avisa)
 });
 
-// Menu principal ☰ — desenho próprio Orion, teclado e foco visível.
-function toggleMainMenu(force) {
+// Menus do cabeçalho: Arquivo, Ajuda e ☰ — desenho próprio Orion, teclado e foco visível.
+let openMenuKind = null;
+function toggleMenu(kind) {
   const box = $('main-menu');
-  const show = force != null ? force : box.hidden;
-  box.hidden = !show;
-  if (!show) return;
+  if (!box.hidden && openMenuKind === kind) { box.hidden = true; openMenuKind = null; return; }
+  openMenuKind = kind;
+  box.classList.toggle('from-menubar', kind !== 'main');
+  box.hidden = false;
   const s = state;
-  const item = (label, fn, hint) => {
+  const item = (label, fn, hint, disabled) => {
     const b = el('button', 'menu-item');
     b.setAttribute('role', 'menuitem');
+    b.disabled = !!disabled;
     b.append(el('span', '', label));
     if (hint) b.append(el('small', '', hint));
-    b.onclick = () => { box.hidden = true; fn(); };
+    b.onclick = () => { box.hidden = true; openMenuKind = null; fn(); };
     return b;
   };
   const openDrawer = (name) => () => window.orion.openDrawer(name).then(render);
-  box.replaceChildren(
+  const updateReady = !!(s.update && s.update.state === 'ready');
+  const fileItems = () => [
     item('Nova aba (perfil da aba atual)', () => window.orion.addTab().then(render), 'Ctrl+T'),
     ...s.profiles.map(p => item('Nova aba em: ' + p.name,
       () => window.orion.addTab(p.id).then(render))),
     item('Nova janela', () => window.orion.newWindow(), 'Ctrl+N'),
     item('Novo perfil (sem limite)', () => openModal(null)),
     item('Novo grupo de abas', () => openGroupModal({})),
-    item((s.verticalTabs ? '✓ ' : '') + 'Abas verticais',
-      () => window.orion.setVerticalTabs(!s.verticalTabs).then(render)),
+    el('hr'),
+    item('Abrir arquivo…', () => window.orion.openFile().then(render), 'Ctrl+O'),
+    item('Salvar página…', () => window.orion.savePage(), 'Ctrl+S'),
+    item('Imprimir…', () => window.orion.printPage(), 'Ctrl+P'),
+    el('hr'),
+    item('🧩 Extensões', openDrawer('extensions')),
+    item('⚙ Configurações do perfil', openDrawer('settings')),
+    el('hr'),
+    item('Sair', () => window.orion.quit(), 'Ctrl+Q'),
+  ];
+  const helpItems = () => [
+    item('Sobre o Orion Navegador (v' + s.version + ')', () => window.orion.about()),
+    item('Verificar atualizações', () => window.orion.checkUpdate().then(render)),
+    item(updateReady ? 'Atualizar agora (v' + s.update.latest + ')' : 'Atualizar agora',
+      () => window.orion.installUpdate().then(render), '', !updateReady),
+    el('hr'),
+    item('Atalhos de teclado', () => window.orion.shortcuts()),
+    item('Relatar um problema…', () => window.orion.reportProblem()),
+  ];
+  const mainItems = () => [
+    ...fileItems().slice(0, -2),
     el('hr'),
     item('★ Favoritos', openDrawer('bookmarks')),
     item('🕘 Histórico', openDrawer('history')),
     item('⬇ Downloads', openDrawer('downloads')),
-    item('🧩 Extensões', openDrawer('extensions')),
-    item('🛒 Loja de extensões', () => window.orion.openExtensionStore().then(render)),
-    item('⚙ Configurações do perfil', openDrawer('settings')),
     el('hr'),
+    item((s.verticalTabs ? '✓ ' : '') + 'Abas verticais',
+      () => window.orion.setVerticalTabs(!s.verticalTabs).then(render)),
     item('Zoom: ' + Math.round((s.zoom || 1) * 100) + '%  (+ / − / 100%)', () => {}, ''),
     item('Buscar na página', openFind, 'Ctrl+F'),
-    item('Imprimir…', () => window.orion.printPage(), 'Ctrl+P'),
     item('Tela cheia', () => window.orion.fullscreen(), 'F11'),
     el('hr'),
-    item('Verificar atualizações', () => window.orion.checkUpdate().then(render)),
-    ...(s.update && s.update.state === 'ready'
-      ? [item('Atualizar agora (v' + s.update.latest + ')', () => window.orion.installUpdate().then(render))]
-      : []),
-    item('Sobre o Orion Navegador (v' + s.version + ')', () => window.orion.about()),
-  );
-  const first = box.querySelector('.menu-item');
+    ...helpItems(),
+  ];
+  box.replaceChildren(...(kind === 'file' ? fileItems() : kind === 'help' ? helpItems() : mainItems()));
+  const first = box.querySelector('.menu-item:not(:disabled)');
   if (first) first.focus();
 }
-$('main-menu-btn').onclick = (e) => { e.stopPropagation(); toggleMainMenu(); };
+function toggleMainMenu(force) { if (force === false) { $('main-menu').hidden = true; openMenuKind = null; } else toggleMenu('main'); }
+$('file-menu-btn').onclick = (e) => { e.stopPropagation(); toggleMenu('file'); };
+$('help-menu-btn').onclick = (e) => { e.stopPropagation(); toggleMenu('help'); };
+$('main-menu-btn').onclick = (e) => { e.stopPropagation(); toggleMenu('main'); };
 document.addEventListener('click', (e) => {
-  if (!$('main-menu').hidden && !$('main-menu').contains(e.target)) $('main-menu').hidden = true;
+  if (!$('main-menu').hidden && !$('main-menu').contains(e.target)) { $('main-menu').hidden = true; openMenuKind = null; }
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') $('main-menu').hidden = true;
+  if (e.key === 'Escape') { $('main-menu').hidden = true; openMenuKind = null; }
 });
 
 window.orion.onState(render);
