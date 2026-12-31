@@ -1,0 +1,10 @@
+Orion Navegador — projeto de Daniel (Munhrar).
+Uso pessoal; projeto privado, sem licença de redistribuição.
+
+Créditos:
+- Motor: Chromium via castLabs Electron for Content Security (ECS),
+  com Widevine CDM do Google (assinatura EVS da castLabs).
+- Electron e electron-builder (MIT).
+- Conceitos de navegação inspirados em navegadores públicos
+  (Brave, Opera, Firefox, Chrome, Edge, Vivaldi) — sem código,
+  design ou marca copiados.

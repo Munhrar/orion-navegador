@@ -1,0 +1,56 @@
+{
+  "build": {
+    "appId": "com.orion.navegador",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "brand/orion-navegador.ico",
+      "brand/orion-navegador-icon-512.png",
+      "package.json"
+    ],
+    "linux": {
+      "artifactName": "OrionNavegador-${version}.${ext}",
+      "category": "Network",
+      "icon": "build/icon.png",
+      "target": [
+        "AppImage",
+        "deb"
+      ]
+    },
+    "msi": {
+      "artifactName": "OrionNavegador-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "OrionNavegador-Setup-${version}.${ext}",
+      "oneClick": false
+    },
+    "productName": "Orion Navegador",
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis",
+        "msi"
+      ]
+    }
+  },
+  "description": "Navegador com perfis ilimitados e isolados, projetos Orion integrados como painéis leves.",
+  "devDependencies": {
+    "electron": "https://github.com/castlabs/electron-releases#v45.5.0+wvcus",
+    "electron-builder": "^26.18.0"
+  },
+  "license": "UNLICENSED",
+  "main": "src/main/main.js",
+  "name": "orion-navegador",
+  "private": true,
+  "productName": "Orion Navegador",
+  "scripts": {
+    "dist": "electron-builder --win --x64",
+    "dist:linux": "electron-builder --linux AppImage deb",
+    "start": "electron .",
+    "test": "node scripts/test-store.mjs"
+  },
+  "version": "0.2.0"
+}

@@ -1,0 +1,81 @@
+<p align="center"><img src="brand/orion-navegador-icon-512.png" width="160" alt="Orion Navegador"></p>
+
+# Orion Navegador
+
+Navegador desktop com **perfis ilimitados e isolados** — cada perfil tem login, cookies, cache, histórico, favoritos e extensões próprios, sem precisar instalar vários navegadores para usar várias contas do mesmo site. Os projetos Orion entram como painéis leves na barra lateral.
+
+Plano completo: [PLANO.md](PLANO.md). Estado atual: **Fase 1 (v0.2.0)**.
+
+## Como rodar
+
+Pré-requisito: Node.js 20+.
+
+```bash
+npm install
+npm start
+```
+
+## O que funciona na Fase 1
+
+- **Perfis ilimitados** com isolamento real pelo motor (session partition `persist:perfil-<id>`): criar, renomear, cor, excluir (apaga os dados do perfil), menu de contexto do perfil.
+- **Abas por perfil**: preguiçosas e **dormentes** (view descartada após 10 min de inatividade, economia de RAM), fixar, duplicar, fechar outras, mover para outro perfil (menu de contexto da aba).
+- **Favoritos e histórico por perfil** (estrela/Ctrl+D, gavetas ★/🕘), página de **nova aba** com identidade Orion, favoritos e recentes do perfil.
+- **Downloads** com lista, progresso, cancelar, abrir arquivo/pasta (gaveta ⬇), salvos na pasta Downloads sem sobrescrever.
+- **Buscar na página** (Ctrl+F), **zoom** por aba (botões, Ctrl+/−/0), imprimir, tela cheia, salvar página.
+- **Bloqueio básico de rastreadores** por lista de domínios embutida, ligado por padrão e desligável por perfil (⚙ ou menu do perfil).
+- **Extensões por perfil** (gaveta 🧩): instalar pela Chrome Web Store colando URL/ID ou por arquivo `.crx`/`.zip`, listar e remover. Aviso honesto: o motor suporta parte das extensões do Chrome; as que dependem de APIs exclusivas do Chrome podem não funcionar.
+- **Painéis Orion** na barra lateral, sob demanda e em view isolada:
+  - **Merlin Driver** — abre o painel web local (`127.0.0.1:8973`, app do Merlin precisa estar aberto e pede o token dele).
+  - **Orion PDF Edit** e **Criador de Currículos** — espaço reservado (sem código neste workspace).
+  - Fora por decisão do Daniel: Orion Player/vídeo e Orion Email (em produção com a Freya) — nem reservados.
+- **Menus originais Orion** em pt-BR: menu principal ☰, menu do app (Orion/Arquivo/Editar/Exibir/Ajuda), contexto da página (voltar, recarregar, salvar, copiar link, abrir em nova aba/outro perfil), da aba e do perfil. Foco visível, teclado e alvos de toque ≥ 40px.
+- **Atualização silenciosa** (padrão Merlin): verificação automática a cada 30 min e pelo menu, download em segundo plano com conferência de tamanho e **SHA-256**, aviso antes de fechar com opção **adiar 1 hora**, instalação silenciosa (`.exe` NSIS `/S`, `.msi` `/qn`, AppImage substituído no lugar) **preservando perfis, logins e dados**, reabertura automática. Falha de instalação adia nova tentativa automática por 24h (manual continua no menu). Fonte: GitHub Releases — repositório configurado num único lugar, `REPO` em `src/main/updater.js` (hoje `Munhrar/orion-navegador`, ainda não publicado; até lá a verificação informa "sem release publicada"). `.deb`/macOS: instalador é aberto para conclusão assistida.
+- **Widevine/DRM**: dependência trocada para o **castLabs Electron for Content Security** (`v45.5.0+wvcus`, via GitHub — não está no registro npm), com chamada protegida a `components.whenReady()`. A conta EVS do Daniel já existe para a assinatura de produção no build Windows. Neste ambiente o binário ECS não foi executado; o smoke test rodou com Electron comum. Validar Netflix/streaming no PC do Daniel após `npm install`.
+
+## Testes
+
+```bash
+npm test
+```
+
+21 testes de lógica pura: perfis ilimitados, persistência, favoritos, histórico, rastreadores, ID de extensão, extração `.zip`/`.crx` com rejeição de fuga de caminho, zoom, dormência, abas (fixar/duplicar/fechar outras/mover), decisão de atualização (nova/antiga, adiar, falha, desligada), asset/SHA-256/scripts de instalação e painéis (sem Player/Email). Smoke headless do app também executado (janela abre, estado criado, painéis listados).
+
+## Build (instaladores)
+
+```bash
+npm run dist         # Windows: .exe (NSIS) e .msi em release/
+npm run dist:linux   # Linux: AppImage e .deb em release/
+```
+
+O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de produção) e o do Linux no Linux, ou via GitHub Actions como no Merlin Driver.
+
+## Arquitetura leve
+
+- **Electron puro** (castLabs ECS), sem framework de interface, **zero dependências de runtime** — só `electron` (ECS) e `electron-builder` como devDependencies.
+- Estado em JSON no `userData`, gravação atômica; atualizações baixam para `userData/updates` e nunca tocam nos dados dos perfis.
+- Segurança: sites e painéis com `sandbox`, `contextIsolation`, `nodeIntegration` desligado; IPC nomeado e validado; permissões negadas por padrão.
+
+## Limitações reais
+
+- Extensões: compatibilidade parcial (ver aviso acima); content scripts/service workers de MV3 têm suporte limitado no Electron.
+- Bloqueio de rastreadores é básico (lista embutida de domínios), não substitui um bloqueador completo tipo uBlock.
+- Atualização silenciosa só funciona de verdade quando o repositório GitHub existir com releases e instaladores nomeados por plataforma; `.deb` exige instalação assistida.
+- Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
+- Sem Android (Fase 3), sem gerenciador de senhas (Fase 2), sem sincronização (Fase 3, pelo meio do próprio usuário).
+- Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
+## Novidades da v0.2.0
+
+- **Perfis ilimitados e isolados**, cada um com login, cookies, histórico, favoritos e extensões próprios.
+- Abas preguiçosas e dormentes, favoritos, histórico, downloads, busca na página e zoom.
+- Bloqueio básico de rastreadores ligado por padrão, desligável por perfil.
+- Extensões por perfil, instaladas da Chrome Web Store ou de arquivo local.
+- Painéis Orion na barra lateral, incluindo o Merlin Driver.
+- Menus originais Orion em português, atualização silenciosa e Widevine para streaming.
+
+## Lançar versão nova em 1 clique (GitHub Actions)
+
+Actions > **Lançar versão (Windows + Linux)** > Run workflow. Os testes rodam primeiro; depois os instaladores Windows (.exe/.msi) e Linux (AppImage/.deb) são gerados e a release é publicada com notas curtas desta seção. A assinatura Widevine de produção (EVS) entra no build Windows.
+
+## Licença e créditos
+
+Projeto de Daniel (Munhrar), uso pessoal, sem licença de redistribuição — ver [LICENSE](LICENSE). Motor Chromium via castLabs Electron for Content Security, Widevine do Google, Electron/electron-builder (MIT). Conceitos inspirados em navegadores públicos, sem código, design ou marca copiados.
