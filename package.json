@@ -60,7 +60,7 @@
     "start": "electron .",
     "test": "node scripts/test-store.mjs"
   },
-  "version": "0.3.1",
+  "version": "0.3.2",
   "author": {
     "name": "Munhrar",
     "email": "Munhrar@users.noreply.github.com"

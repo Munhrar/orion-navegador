@@ -63,6 +63,10 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 - Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
 - Android em `android/` (adiantado a pedido do Daniel): perfis ilimitados, minSdk 21, matriz de compatibilidade em `android/README.md`; APK pelo workflow Build Android. Sem gerenciador de senhas (Fase 2) e sem sincronização (pelo meio do próprio usuário) ainda.
 - Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
+## Novidades da v0.3.2
+
+- Cabeçalho como navegador normal: perfis no topo, abas em linha própria ocupando a largura toda sem barra de rolagem, endereço abaixo.
+
 ## Novidades da v0.3.1
 
 - Atualização silenciosa reabre o Orion ao terminar (launcher com log em `updates/atualizacao.log` e novas tentativas).
@@ -79,6 +83,9 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
   (sem faixa escura à direita), inclusive ao maximizar/restaurar.
 - "+ Perfil" (e grupo de abas) abre o diálogo claro sobre a página, em view
   própria no topo; cancelar/concluir/Esc/clique fora restaura a tela.
+- Cabeçalho como navegador normal: perfis no topo, abas em linha própria
+  ocupando a largura toda (encolhem até o mínimo legível, sem barra de
+  rolagem, botão + no fim) e navegação/endereço abaixo.
 
 ## Novidades da v0.3.0
 
