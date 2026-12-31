@@ -1,0 +1,175 @@
+import assert from 'node:assert';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+const { Store, normalizeUrl } = createRequire(import.meta.url)('../src/main/store.js');
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-test-'));
+const file = path.join(dir, 'estado.json');
+let n = 0;
+const check = (name, fn) => { fn(); n++; console.log('ok -', name); };
+
+const s = new Store(file);
+check('começa com 1 perfil', () => assert.equal(s.state.profiles.length, 1));
+
+check('perfis ilimitados: cria 60', () => {
+  for (let i = 0; i < 60; i++) s.addProfile('Conta ' + (i + 1));
+  assert.equal(s.state.profiles.length, 61);
+});
+check('ids únicos', () => assert.equal(new Set(s.state.profiles.map(p => p.id)).size, 61));
+check('cada perfil tem aba própria', () => {
+  assert.ok(s.state.profiles.every(p => p.tabs.length >= 1 && p.tabs.some(t => t.id === p.activeTabId)));
+});
+
+check('persistência: recarrega do disco igual', () => {
+  const s2 = new Store(file);
+  assert.equal(s2.state.profiles.length, 61);
+  assert.equal(s2.state.activeProfileId, s.state.activeProfileId);
+});
+check('renomear e cor', () => {
+  const p = s.state.profiles[1];
+  s.renameProfile(p.id, 'Muse 2', '#f97316');
+  assert.equal(s.profile(p.id).name, 'Muse 2');
+  assert.equal(s.profile(p.id).color, '#f97316');
+  s.renameProfile(p.id, 'Muse 2', 'cor-invalida');
+  assert.equal(s.profile(p.id).color, '#f97316');
+});
+check('abas: adicionar, fechar, ativa válida', () => {
+  const p = s.state.profiles[0];
+  const t = s.addTab(p.id, 'https://example.com');
+  assert.equal(p.activeTabId, t.id);
+  s.closeTab(p.id, t.id);
+  assert.ok(p.tabs.some(x => x.id === p.activeTabId));
+});
+check('excluir perfil mantém os outros', () => {
+  const before = s.state.profiles.length;
+  s.deleteProfile(s.state.profiles[5].id);
+  assert.equal(s.state.profiles.length, before - 1);
+  assert.ok(s.activeProfile());
+});
+check('estado corrompido volta ao padrão', () => {
+  fs.writeFileSync(file, '{quebrado');
+  assert.equal(new Store(file).state.profiles.length, 1);
+});
+check('normalizeUrl: domínio, busca e URL pronta', () => {
+  assert.equal(normalizeUrl('example.com'), 'https://example.com');
+  assert.equal(normalizeUrl('https://example.com/x'), 'https://example.com/x');
+  assert.ok(normalizeUrl('orion navegador').startsWith('https://duckduckgo.com/?q='));
+  assert.equal(normalizeUrl(''), 'about:blank');
+});
+
+fs.rmSync(dir, { recursive: true, force: true });
+console.log(`\n${n} testes passaram`);
+
+// --- Fase 1 ---
+import zlib from 'node:zlib';
+const { isTrackerUrl, parseExtensionId, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions } =
+  createRequire(import.meta.url)('../src/main/lib.js');
+const { decideAutoUpdate, pickAsset, assetSha256, buildInstallScript } =
+  createRequire(import.meta.url)('../src/main/updater.js');
+const { PANELS } = createRequire(import.meta.url)('../src/main/panels.js');
+
+const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-test2-'));
+const s3 = new Store(path.join(dir2, 'estado.json'));
+const prof = s3.activeProfile();
+check('favoritos por perfil: alternar e persistir', () => {
+  assert.equal(s3.toggleBookmark(prof.id, 'https://example.com', 'Ex'), true);
+  assert.equal(s3.toggleBookmark(prof.id, 'https://example.com', 'Ex'), false);
+  s3.toggleBookmark(prof.id, 'https://example.com', 'Ex');
+  assert.equal(new Store(path.join(dir2, 'estado.json')).profile(prof.id).bookmarks.length, 1);
+});
+check('histórico por perfil com teto e limpeza', () => {
+  s3.addHistory(prof.id, 'https://a.com', 'A');
+  s3.addHistory(prof.id, 'https://a.com', 'A2');
+  assert.equal(s3.profile(prof.id).history.length, 1);
+  s3.clearHistory(prof.id);
+  assert.equal(s3.profile(prof.id).history.length, 0);
+});
+check('bloqueio de rastreadores ligado por padrão e desligável', () => {
+  assert.equal(s3.profile(prof.id).trackerBlocking, true);
+  s3.setTrackerBlocking(prof.id, false);
+  assert.equal(s3.profile(prof.id).trackerBlocking, false);
+});
+check('isTrackerUrl: domínio, subdomínio e site normal', () => {
+  assert.ok(isTrackerUrl('https://www.google-analytics.com/collect'));
+  assert.ok(isTrackerUrl('https://connect.facebook.net/en_US/fbevents.js'));
+  assert.ok(!isTrackerUrl('https://example.com/'));
+  assert.ok(!isTrackerUrl('não é url'));
+});
+check('parseExtensionId: URL da loja, ID puro e lixo', () => {
+  const id = 'cjpalhdlnbpafiamejdnhcphjbkeiagm';
+  assert.equal(parseExtensionId('https://chromewebstore.google.com/detail/ublock-origin/' + id), id);
+  assert.equal(parseExtensionId(id), id);
+  assert.equal(parseExtensionId('qualquer coisa'), null);
+});
+check('extractZip: extrai deflate e rejeita fuga de caminho', () => {
+  const makeZip = (name, data) => {
+    const comp = zlib.deflateRawSync(data);
+    const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(comp.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(name.length, 26);
+    const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(comp.length, 20); central.writeUInt32LE(data.length, 24); central.writeUInt16LE(name.length, 28);
+    const eocd = Buffer.alloc(22); eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(46 + name.length, 12); eocd.writeUInt32LE(30 + name.length + comp.length, 16);
+    return Buffer.concat([local, Buffer.from(name), comp, central, Buffer.from(name), eocd]);
+  };
+  const dest = path.join(dir2, 'ext');
+  assert.equal(extractZip(makeZip('manifest.json', Buffer.from('{"name":"X"}')), dest), 1);
+  assert.ok(fs.existsSync(path.join(dest, 'manifest.json')));
+  assert.throws(() => extractZip(makeZip('../fuga.txt', Buffer.from('x')), dest), /inseguro/);
+});
+check('uniqueFileName, clampZoom, shouldDiscard, compareVersions', () => {
+  assert.equal(uniqueFileName('/tmp', 'a.pdf', () => false), 'a.pdf');
+  assert.equal(uniqueFileName('/tmp', 'a.pdf', p => p.endsWith('a.pdf')), 'a (1).pdf');
+  assert.equal(clampZoom(9), 3); assert.equal(clampZoom(0.01), 0.25);
+  assert.ok(shouldDiscard({ id: 'x', lastActiveAt: 0 }, 'y', 100000, 1000));
+  assert.ok(!shouldDiscard({ id: 'y', lastActiveAt: 0 }, 'y', 100000, 1000));
+  assert.ok(compareVersions('0.2.0', '0.1.9') > 0);
+  assert.ok(compareVersions('v1.0.0', '1.0.0') === 0);
+});
+check('abas: fixar, duplicar, fechar outras, mover de perfil', () => {
+  const p2 = s3.addProfile('Outro');
+  const t = s3.addTab(prof.id, 'https://example.com');
+  const copy = s3.duplicateTab(prof.id, t.id);
+  assert.equal(copy.url, 'https://example.com');
+  s3.updateTab(prof.id, t.id, { pinned: true });
+  const removed = s3.closeOtherTabs(prof.id, copy.id);
+  assert.ok(removed.length >= 1);
+  assert.ok(s3.profile(prof.id).tabs.some(x => x.id === t.id && x.pinned));
+  const moved = s3.moveTab(prof.id, p2.id, copy.id);
+  assert.ok(s3.profile(p2.id).tabs.some(x => x.id === moved.id));
+});
+check('atualização: decisão nova/antiga, adiar, falha, desligada', () => {
+  const base = { available: true, latest: '0.3.0', autoUpdate: true, downloaded: false,
+    postponedUntil: 0, failedVersion: '', failedAt: 0, busyDownload: false, now: 100000000, manual: false };
+  assert.equal(decideAutoUpdate({ ...base, available: false }).action, 'none');
+  assert.equal(decideAutoUpdate(base).action, 'download');
+  assert.equal(decideAutoUpdate({ ...base, downloaded: true }).action, 'install');
+  assert.equal(decideAutoUpdate({ ...base, downloaded: true, postponedUntil: base.now + 1000 }).action, 'defer');
+  assert.equal(decideAutoUpdate({ ...base, downloaded: true, postponedUntil: base.now + 1000, manual: true }).action, 'install');
+  assert.equal(decideAutoUpdate({ ...base, failedVersion: '0.3.0', failedAt: base.now - 1000 }).action, 'defer');
+  assert.equal(decideAutoUpdate({ ...base, autoUpdate: false }).action, 'disabled');
+  assert.equal(decideAutoUpdate({ ...base, downloaded: true, busyDownload: true }).action, 'defer');
+});
+check('atualização: asset por plataforma, sha256 e script seguro', () => {
+  const assets = [
+    { name: 'Orion-Setup-0.3.0.exe', browser_download_url: 'u1', digest: 'sha256:' + 'a'.repeat(64) },
+    { name: 'Orion-0.3.0.AppImage', browser_download_url: 'u2' },
+  ];
+  assert.equal(pickAsset(assets, 'win32').name.endsWith('.exe'), true);
+  assert.equal(pickAsset(assets, 'linux').name.endsWith('.AppImage'), true);
+  assert.equal(assetSha256(assets[0]), 'a'.repeat(64));
+  const win = buildInstallScript({ platform: 'win32', installer: 'C:\\tmp\\Orion-Setup.exe', exePath: 'C:\\Orion\\Orion.exe', pid: 123 });
+  assert.ok(win.includes('/S') && win.includes('Get-Process -Id 123'));
+  const lin = buildInstallScript({ platform: 'linux', installer: '/tmp/Orion.AppImage', exePath: '', pid: 123, appImagePath: '/home/u/Orion.AppImage' });
+  assert.ok(lin.includes('kill -0 123') && lin.includes('mv'));
+  assert.equal(buildInstallScript({ platform: 'linux', installer: '/tmp/o.deb', exePath: '', pid: 1, appImagePath: null }), null);
+});
+check('painéis: só Merlin e reservados', () => {
+  const ids = PANELS.map(p => p.id);
+  assert.ok(!ids.includes('player') && !ids.includes('email'));
+  assert.deepEqual(ids, ['merlin', 'pdf', 'curriculos']);
+});
+fs.rmSync(dir2, { recursive: true, force: true });
+console.log(`\nTotal com Fase 1: ${n} testes passaram`);
