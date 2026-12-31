@@ -64,6 +64,13 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 - Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
 - Android em `android/` (adiantado a pedido do Daniel): perfis ilimitados, minSdk 21, matriz de compatibilidade em `android/README.md`; APK pelo workflow Build Android. Sem gerenciador de senhas (Fase 2) e sem sincronização (pelo meio do próprio usuário) ainda.
 - Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
+## Novidades da v0.3.9
+
+- **Menu … com submenu**: categorias à esquerda, opções da categoria ao lado (hover/clique/foco), sem lista longa rolável.
+- **× da aba fecha de verdade** (inclusive a última, que reabre uma nova): era span dentro de botão arrastável e o clique era engolido; agora é botão próprio.
+- **Barra lateral estilo Brave**: estreita (44px), ícones menores (34×34) empilhados no topo, com identidade visual Orion (SVG roxo/ciano/laranja por produto), sem texto.
+- **Instalação limpa**: NSIS desinstala o registro MSI antigo e apaga atalhos dos dois escopos; ao abrir, duplicado na área de trabalho é removido e recriado um único atalho para o executável atual.
+
 ## Novidades da v0.3.8
 
 - **Configurações abre pelo menu …**: o item fechava a view do menu antes de executar a ação, e o pedido de abrir era rejeitado — nada acontecia. Agora a ação roda antes de fechar (vale para todos os itens do menu e para “Abrir nova guia agora” nas Configurações).
