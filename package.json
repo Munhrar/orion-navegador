@@ -4,7 +4,7 @@
     "directories": {
       "output": "release"
     },
-    "electronDownload": {"mirror": "https://github.com/castlabs/electron-releases/releases/download/v"},
+    "electronDownload": {"mirror": "https://github.com/castlabs/electron-releases/releases/download/"},
     "files": [
       "src/**/*",
       "brand/orion-navegador.ico",
