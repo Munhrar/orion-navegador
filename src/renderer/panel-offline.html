@@ -1,0 +1,18 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Painel indisponível</title><style>
+body{margin:0;font-family:system-ui,sans-serif;background:#17102b;color:#f3efff;display:flex;align-items:center;justify-content:center;min-height:100vh}
+main{max-width:320px;padding:28px;text-align:center}h1{font-size:20px;margin:12px 0 8px}p{color:#c9bdf0;line-height:1.5;font-size:14px}
+button{display:block;width:100%;margin:10px 0;padding:12px;border:0;border-radius:12px;font-size:15px;cursor:pointer;background:#f97316;color:#fff;font-weight:600}
+button.sec{background:#2c1e52;color:#e9e2ff;border:1px solid #57448f}button:focus-visible{outline:3px solid #22d3ee;outline-offset:2px}
+.icon{font-size:44px}</style></head><body><main>
+<div class="icon" id="icon">🛰</div><h1 id="title">Merlin Driver não está aberto</h1>
+<p id="msg">Este painel mostra o Merlin Driver rodando neste computador. Abra o Merlin, confira se o painel web dele está ligado e tente de novo. Se ele pedir token, copie o endereço com token de dentro do Merlin.</p>
+<button id="retry">Tentar de novo</button>
+<button class="sec" id="open">Abrir o Merlin Driver</button>
+</main><script>
+const q=new URLSearchParams(location.search);
+if(q.get('name'))document.getElementById('title').textContent=q.get('name')+' não está aberto';
+document.getElementById('retry').onclick=()=>{location.href='orion-panel://retry'};
+document.getElementById('open').onclick=()=>{location.href='orion-panel://open-app'};
+</script></body></html>
