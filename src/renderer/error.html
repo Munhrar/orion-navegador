@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Não deu para abrir a página — Orion</title>
+<style>
+  * { box-sizing: border-box; font-family: system-ui, "Segoe UI", sans-serif; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; text-align: center;
+    color: #f3efff; padding: 24px;
+    background: radial-gradient(900px 500px at 50% -10%, #3b2166, #171221 60%); }
+  main { max-width: 560px; }
+  h1 { font-size: 28px; margin: 0 0 12px; }
+  p { color: #c9b8ff; line-height: 1.5; overflow-wrap: anywhere; }
+  button { height: 44px; border-radius: 22px; border: 0; padding: 0 24px; margin-top: 16px;
+    background: #f97316; color: #1c0f02; font-weight: 700; cursor: pointer; }
+  button:focus-visible { outline: 3px solid #06b6d4; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Não deu para abrir esta página</h1>
+  <p id="url"></p>
+  <p id="detail">Confira sua conexão e tente de novo.</p>
+  <button id="retry" type="button">Tentar de novo</button>
+</main>
+<script>
+  const q = new URLSearchParams(location.search);
+  const url = q.get('url') || '';
+  document.getElementById('url').textContent = url;
+  const desc = q.get('desc') || '';
+  if (desc) document.getElementById('detail').textContent =
+    'Confira sua conexão e tente de novo. (' + desc + ')';
+  document.getElementById('retry').onclick = () => {
+    if (/^https?:/i.test(url)) location.href = url;
+  };
+</script>
+</body>
+</html>

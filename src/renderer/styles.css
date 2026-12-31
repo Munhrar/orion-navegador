@@ -16,21 +16,27 @@ button:disabled { opacity: .35; cursor: default; }
 .profile .dot { width: 13px; height: 13px; border-radius: 50%; flex: none; }
 .profile.active { background: #46307a; border-bottom-color: #f97316; font-weight: 700; }
 .profile .edit { padding: 0 4px; opacity: .75; }
+.profile .profile-close { flex: none; min-width: 24px; min-height: 24px; padding: 0 5px;
+  border-radius: 7px; font-size: 17px; line-height: 22px; text-align: center; opacity: .9; }
+.profile .profile-close:hover { background: #7f1d2d; color: #fff; opacity: 1; }
 #address { flex: 1.4; min-width: 160px; height: 38px; border-radius: 19px; border: 1px solid #57407f;
   background: #100b1d; color: #fff; padding: 0 16px; font-size: 15px; }
 #star.on { color: #ffb37a; border-color: #f97316; }
 #zoom-label { min-width: 58px; }
 /* Abas em linha própria, largura toda: encolhem até o mínimo legível,
    sem scrollbar visível (nada de abas espremidas ao lado do endereço) */
-#tabs { display: flex; gap: 5px; overflow: hidden; flex: 1 1 auto; min-width: 0; }
+#tabs { display: flex; gap: 5px; overflow-x: auto; overflow-y: hidden; flex: 1 1 auto; min-width: 0; scrollbar-width: none; }
+#tabs::-webkit-scrollbar { display: none; }
 .tab { display: flex; align-items: center; gap: 7px; flex: 1 1 180px; min-width: 72px; max-width: 230px; }
 .tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab .tab-title { flex: 1 1 auto; min-width: 0; text-align: left; }
 #add-tab { flex: none; align-self: center; font-size: 18px; padding: 4px 13px; }
 #add-group { flex: none; align-self: center; }
 .tab.active { background: #46307a; border-color: #06b6d4; }
-.tab.dormant { opacity: .55; }
-.tab .close { padding: 0 3px; }
+.tab.dormant { opacity: .75; }
+.tab .close { flex: none; min-width: 24px; min-height: 24px; padding: 0 5px;
+  border-radius: 7px; font-size: 17px; line-height: 22px; text-align: center; }
+.tab .close:hover { background: #7f1d2d; color: #fff; }
 #find-row input { flex: 1; height: 34px; border-radius: 17px; border: 1px solid #57407f;
   background: #100b1d; color: #fff; padding: 0 14px; }
 #find-count { color: #c9b8ff; min-width: 48px; text-align: center; }
@@ -50,7 +56,7 @@ button:disabled { opacity: .35; cursor: default; }
   background: #100b1d; color: #fff; padding: 0 12px; }
 .check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 #sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: 76px; padding: calc(var(--chrome-h, 104px) + 8px) 6px 8px; box-sizing: border-box;
-  display: flex; flex-direction: column; gap: 8px; background: #1d1333; border-right: 1px solid #57407f; z-index: 5; }
+  display: flex; flex-direction: column; gap: 8px; background: #1d1333; border-right: 1px solid #57407f; z-index: 5; overflow-y: auto; scrollbar-width: none; }
 .panel-btn, #toolbar button { width: 64px; min-height: 52px; padding: 6px 2px; border-radius: 11px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 .panel-icon { font-size: 19px; line-height: 1; }
@@ -65,7 +71,7 @@ button:disabled { opacity: .35; cursor: default; }
   width: min(380px, 92vw); display: flex; flex-direction: column; gap: 14px; }
 #modal-form label { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 #modal-name { flex: 1; height: 36px; border-radius: 8px; border: 1px solid #57407f; background: #100b1d; color: #fff; padding: 0 10px; }
-#modal-warn { color: #ffb37a; font-size: 14px; }
+#modal-warn, #modal-name-note { color: #ffb37a; font-size: 14px; margin: 0; }
 .modal-actions { display: flex; gap: 8px; align-items: center; }
 .spacer { flex: 1; }
 #modal-delete { background: #5b1d2a; border-color: #ef4444; }
@@ -135,12 +141,26 @@ body.modal-mode #modal-form, body.modal-mode #group-form {
   background: #2c1a52; color: #fff; box-shadow: 0 24px 70px rgba(0,0,0,.65); }
 
 /* Faixa "Instalar no Orion" na página de extensão da loja */
-#store-banner { display: flex; align-items: center; gap: 10px; min-height: 44px;
+#store-banner, #dup-banner { display: flex; align-items: center; gap: 10px; min-height: 44px;
   padding: 6px 10px; border-radius: 11px; background: linear-gradient(90deg, #3b2566, #123a44);
   border: 1px solid #06b6d4; }
-#store-banner[hidden] { display: none; }
-#store-banner .banner-icon { font-size: 20px; }
-#store-banner .banner-text { flex: 1; font-size: 14px; }
-#store-banner .banner-install { background: #f97316; border-color: #f97316; color: #1c0f02;
+#store-banner[hidden], #dup-banner[hidden] { display: none; }
+#store-banner .banner-icon, #dup-banner .banner-icon { font-size: 20px; }
+#store-banner .banner-text, #dup-banner .banner-text { flex: 1; font-size: 14px; }
+#store-banner .banner-install, #dup-banner .banner-install { background: #f97316; border-color: #f97316; color: #1c0f02;
   font-weight: 800; min-height: 40px; padding: 8px 18px; }
-#store-banner .banner-close { padding: 4px 10px; }
+#store-banner .banner-close, #dup-banner .banner-close { padding: 4px 10px; }
+
+/* Menu Arquivo/Ajuda/☰ em view no topo: nunca atrás da página */
+body.modal-mode #main-menu { display: flex; }
+body.modal-mode #main-menu[hidden] { display: none; }
+body.modal-mode #main-menu { top: 150px; }
+body.modal-mode #main-menu.from-menubar { top: 46px; }
+
+/* Janela baixa: barra lateral rola em vez de cobrir os painéis */
+@media (max-height: 700px) {
+  .panel-btn, #toolbar button { min-height: 42px; }
+  #toolbar { position: static; width: auto; padding: 0; }
+}
+#main-menu { max-height: calc(100vh - 60px); overflow-y: auto; }
+.menu-item span { overflow: hidden; text-overflow: ellipsis; }

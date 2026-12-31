@@ -1,6 +1,8 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-let state = null, editingId = null, extMsg = '';
+let state = null, editingId = null, editingProfileCount = 1, modalDeleteMode = false, extMsg = '';
+let profileSubmitBusy = false, profileRequestId = null;
+let dragTabId = null;
 let bannerDismissed = null, bannerPhase = 'idle', bannerMsg = '', bannerFor = null, bannerSig = '';
 // Modo gaveta: esta mesma página roda numa view ao lado da aba (favoritos,
 // histórico, downloads, extensões, config) — abrir não mexe na barra superior.
@@ -14,6 +16,10 @@ if (drawerMode) document.body.classList.add('drawer-mode');
 if (modalMode) document.body.classList.add('modal-mode');
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+// ×/✎ dentro de botão: focável e acionável com Enter/Espaço.
+const pressable = (span) => { span.tabIndex = 0; span.setAttribute('role', 'button');
+  span.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); span.click(); } };
+  return span; };
 const fmtBytes = (n) => !n ? '0 B' : n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB' : (n/1048576).toFixed(1) + ' MB';
 
 function syncChromeHeight() {
@@ -27,21 +33,37 @@ function syncChromeHeight() {
 }
 
 function render(s) {
-  if (!s || modalMode) return; // modal só mostra o formulário
+  if (!s || (modalMode && modalMode !== 'menu')) return; // modal só mostra o formulário
   state = s;
+  if (modalMode === 'menu') { if (!menuRendered) { menuRendered = true; toggleMenu(urlParams.get('kind') || 'main'); } return; }
   $('profiles').replaceChildren(...s.profiles.map(p => {
     const b = el('button', 'profile' + (p.id === s.activeProfileId ? ' active' : ''));
-    b.title = p.name + ' — ' + p.tabCount + ' aba(s), login isolado';
+    const onlyProfile = s.profiles.length <= 1;
+    b.title = p.name + ' — ' + p.tabCount + ' aba(s), login isolado. '
+      + 'O × exclui este perfil (não é fechar aba).';
+    b.setAttribute('aria-label', 'Perfil ' + p.name);
+    if (p.id === s.activeProfileId) b.setAttribute('aria-current', 'true');
     const dot = el('span', 'dot'); dot.style.background = p.color;
-    const edit = el('span', 'edit', '✎'); edit.title = 'Editar perfil';
-    edit.onclick = (e) => { e.stopPropagation(); openModal(p); };
-    b.append(dot, el('span', '', p.name), edit);
+    const edit = pressable(el('span', 'edit', '✎')); edit.title = 'Editar perfil ' + p.name;
+    edit.setAttribute('aria-label', edit.title);
+    edit.onclick = (e) => { e.stopPropagation();
+      window.orion.openProfileModal(p.id, 'edit'); };
+    const closeProfile = pressable(el('span', 'profile-close', '×'));
+    closeProfile.title = onlyProfile
+      ? 'Não dá para excluir o único perfil — mantenha um perfil'
+      : 'Excluir perfil ' + p.name;
+    closeProfile.setAttribute('aria-label', closeProfile.title);
+    closeProfile.onclick = (e) => { e.stopPropagation();
+      window.orion.openProfileModal(p.id, 'delete'); };
+    b.append(dot, el('span', '', p.name), edit, closeProfile);
     b.oncontextmenu = (e) => { e.preventDefault(); window.orion.contextProfile(p.id); };
     b.onclick = () => window.orion.setProfile(p.id).then(render);
     return b;
   }));
   document.body.classList.toggle('vertical-tabs', !!s.verticalTabs);
-  renderTabs(s);
+  if (!dragTabId) { renderTabs(s);
+    const act = document.querySelector('.tab.active');
+    if (act) act.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
   const active = s.tabs.find(t => t.id === s.activeTabId);
   if (document.activeElement !== $('address'))
     $('address').value = active && active.url !== 'about:blank' ? active.url : '';
@@ -50,6 +72,7 @@ function render(s) {
   $('reload').textContent = s.loading ? '…' : '↻';
   $('star').textContent = s.isBookmarked ? '★' : '☆';
   $('star').classList.toggle('on', s.isBookmarked);
+  $('star').setAttribute('aria-pressed', s.isBookmarked ? 'true' : 'false');
   $('zoom-label').textContent = Math.round((s.zoom || 1) * 100) + '%';
   $('find-count').textContent = s.findResult ? s.findResult.active + '/' + s.findResult.total : '';
   // Barra lateral de painéis Orion
@@ -68,10 +91,34 @@ function render(s) {
     b.setAttribute('aria-pressed', s.openDrawerId === b.dataset.drawer ? 'true' : 'false');
   }
   renderStoreBanner(s);
+  renderDupBanner(s);
   renderDrawer();
   syncChromeHeight();
 }
 
+
+// Migração segura: perfil duplicado VAZIO (sem login/dados) pode ser
+// limpo com um clique; perfil com dados nunca é apagado por aqui.
+let dupDismissed = false, dupBusy = false;
+function renderDupBanner(s) {
+  const box = $('dup-banner');
+  if (!box || drawerMode || modalMode) return;
+  const groups = s.duplicateCleanup || [];
+  const total = groups.reduce((n, g) => n + g.removeIds.length, 0);
+  if (!total || dupDismissed) { box.hidden = true; return; }
+  const names = groups.map(g => '“' + g.name + '”').join(', ');
+  const text = el('span', 'banner-text',
+    'Há ' + total + ' perfil(is) duplicado(s) vazio(s) (' + names
+    + '), sem login nem dados. Limpar só os vazios? Os perfis com dados ficam.');
+  const yes = el('button', 'banner-install', dupBusy ? 'Limpando…' : 'Limpar duplicados vazios');
+  yes.disabled = dupBusy;
+  yes.onclick = async () => { dupBusy = true; renderDupBanner(state);
+    try { render(await window.orion.cleanupDuplicates()); } finally { dupBusy = false; } };
+  const no = el('button', '', 'Agora não');
+  no.onclick = () => { dupDismissed = true; box.hidden = true; syncChromeHeight(); };
+  box.replaceChildren(el('span', 'banner-icon', '👥'), text, yes, no);
+  box.hidden = false;
+}
 
 // Faixa "Instalar no Orion": na página de uma extensão da loja, um clique
 // (com confirmação simples na própria faixa) instala neste perfil — sem
@@ -127,17 +174,17 @@ function renderStoreBanner(s) {
 // Abas agrupáveis: cabeçalho do grupo (nome/cor/contagem) + abas juntas;
 // recolher esconde as abas do grupo (a ativa nunca some). Arrastar aba
 // para um grupo ou sobre outra aba; menu do botão direito também agrupa.
-let dragTabId = null;
 function tabButton(s, t, group) {
   const b = el('button', 'tab' + (t.id === s.activeTabId ? ' active' : '') + (t.dormant ? ' dormant' : '')
     + (group ? ' in-group' : ''));
   if (group) b.style.setProperty('--gcolor', group.color);
-  b.setAttribute('role', 'tab');
+  b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', t.id === s.activeTabId ? 'true' : 'false');
   b.draggable = true;
   b.title = (t.dormant ? 'Dormente (economia de memória) — ' : '') + (t.url || '')
     + ' · Perfil: ' + (t.profileName || '') + (group ? ' · Grupo: ' + group.name : '');
   b.style.setProperty('--pcolor', t.profileColor || '#8b5cf6');
-  const close = el('span', 'close', '×'); close.title = 'Fechar aba';
+  const close = pressable(el('span', 'close', '×')); close.title = 'Fechar aba';
+  close.setAttribute('aria-label', 'Fechar aba ' + (t.title || t.url || ''));
   close.onclick = (e) => { e.stopPropagation(); window.orion.closeTab(t.id).then(render); };
   // Ícone da aba: avatar da assistente (Muse) ou favicon do site.
   const iconUrl = t.icon || t.favicon;
@@ -233,6 +280,10 @@ const actBtn = (label, fn, title) => { const b = el('button', 'mini', label); if
 function renderDrawer() {
   const box = $('drawer');
   if (!drawer || !state) { box.hidden = true; return; }
+  const oldInput = box.querySelector('.ext-input');
+  const savedInput = oldInput ? { value: oldInput.value,
+    focused: document.activeElement === oldInput,
+    start: oldInput.selectionStart, end: oldInput.selectionEnd } : null;
   box.hidden = false;
   const s = state;
   const head = el('div', 'drawer-head');
@@ -354,37 +405,105 @@ function renderDrawer() {
       'Atualização silenciosa preserva perfis, logins e dados.'));
   }
   box.replaceChildren(head, body);
+  if (savedInput) {
+    const input = box.querySelector('.ext-input');
+    if (input) { input.value = savedInput.value;
+      if (savedInput.focused) { input.focus();
+        try { input.setSelectionRange(savedInput.start, savedInput.end); } catch {} } }
+  }
 }
 
-function openModal(profile) {
-  if (!modalMode) { window.orion.openProfileModal(profile ? profile.id : null); return; }
+let profileNameCheckSeq = 0;
+async function updateProfileNameNote() {
+  const note = $('modal-name-note');
+  const seq = ++profileNameCheckSeq;
+  const id = editingId;
+  const desired = $('modal-name').value.trim() || 'Perfil';
+  try {
+    const r = await window.orion.checkProfileName(desired, id);
+    if (seq !== profileNameCheckSeq || id !== editingId) return;
+    note.hidden = !r.duplicate;
+    note.textContent = r.duplicate
+      ? 'Já existe um perfil chamado “' + r.name + '”. Ao salvar, este será “' + r.suggested + '”.'
+      : '';
+  } catch { if (seq === profileNameCheckSeq) note.hidden = true; }
+}
+function profileDeleteWarning(profile) {
+  return 'Excluir o perfil “' + profile.name + '” apaga login, cookies, histórico, '
+    + 'favoritos, extensões, abas e dados deste perfil. Os outros perfis não são '
+    + 'apagados. Não tem volta.';
+}
+function openModal(profile, action) {
+  if (!modalMode) { window.orion.openProfileModal(profile ? profile.id : null, action); return; }
   editingId = profile ? profile.id : null;
-  $('modal-title').textContent = profile ? 'Editar perfil' : 'Novo perfil';
+  profileSubmitBusy = false;
+  profileRequestId = 'req-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  editingProfileCount = profile && profile.profileCount ? profile.profileCount : 1;
+  modalDeleteMode = !!(profile && action === 'delete');
+  const onlyProfile = editingProfileCount <= 1;
   $('modal-name').value = profile ? profile.name : '';
   $('modal-color').value = profile ? profile.color : '#f97316';
-  $('modal-delete').hidden = !profile;
-  $('modal-warn').hidden = true;
-  $('modal-delete').textContent = 'Excluir perfil';
+  $('modal-name-field').hidden = modalDeleteMode;
+  $('modal-color-field').hidden = modalDeleteMode;
+  $('modal-save').hidden = modalDeleteMode;
+  $('modal-name-note').hidden = true;
+  $('modal-delete').disabled = false;
+  $('modal-cancel').textContent = 'Cancelar';
+  if (modalDeleteMode && onlyProfile) {
+    $('modal-title').textContent = 'Não dá para excluir este perfil';
+    $('modal-warn').textContent = 'Este é o único perfil. É preciso manter um perfil no Orion; '
+      + 'crie outro antes de excluir este.';
+    $('modal-warn').hidden = false;
+    $('modal-delete').hidden = true;
+    $('modal-cancel').textContent = 'Fechar';
+  } else if (modalDeleteMode) {
+    $('modal-title').textContent = 'Excluir perfil “' + profile.name + '”?';
+    $('modal-warn').textContent = profileDeleteWarning(profile);
+    $('modal-warn').hidden = false;
+    $('modal-delete').hidden = false;
+    $('modal-delete').textContent = 'Excluir perfil';
+  } else {
+    $('modal-title').textContent = profile ? 'Editar perfil' : 'Novo perfil';
+    $('modal-delete').hidden = !profile;
+    $('modal-delete').textContent = 'Excluir perfil';
+    $('modal-delete').disabled = !!(profile && onlyProfile);
+    $('modal-warn').textContent = profile && onlyProfile
+      ? 'Este é o único perfil. É preciso manter um perfil no Orion; crie outro antes de excluir este.'
+      : profile ? profileDeleteWarning(profile) : '';
+    $('modal-warn').hidden = !(profile && onlyProfile);
+  }
   $('modal').hidden = false;
-  $('modal-name').focus();
+  if (modalDeleteMode) $('modal-cancel').focus();
+  else { $('modal-name').focus(); updateProfileNameNote(); }
 }
 const closeModal = () => {
-  $('modal').hidden = true; editingId = null;
+  profileNameCheckSeq++;
+  $('modal').hidden = true; editingId = null; modalDeleteMode = false;
   if (modalMode) window.orion.closeModal(); // remove a view e restaura a tela
 };
 
-$('add-profile').onclick = () => openModal(null);
+$('add-profile').onclick = () => window.orion.openProfileModal(null, 'edit');
+$('modal-name').addEventListener('input', updateProfileNameNote);
 $('modal-cancel').onclick = closeModal;
 $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });
 $('modal-form').onsubmit = (e) => {
   e.preventDefault();
+  if (modalDeleteMode || profileSubmitBusy) return; // clique duplo não cria dois
+  profileSubmitBusy = true;
+  $('modal-save').disabled = true;
   const name = $('modal-name').value.trim() || 'Perfil';
   const p = editingId ? window.orion.renameProfile(editingId, name, $('modal-color').value)
-                      : window.orion.addProfile(name, $('modal-color').value);
-  p.then(s => { closeModal(); render(s); });
+                      : window.orion.addProfile(name, $('modal-color').value, profileRequestId);
+  p.then(s => { closeModal(); render(s); })
+   .catch(() => { profileSubmitBusy = false; $('modal-save').disabled = false; });
 };
 $('modal-delete').onclick = () => {
-  if ($('modal-warn').hidden) { $('modal-warn').hidden = false; $('modal-delete').textContent = 'Confirmar exclusão'; return; }
+  if (!editingId || editingProfileCount <= 1) return; // manter um perfil
+  if (!modalDeleteMode && $('modal-warn').hidden) {
+    $('modal-warn').hidden = false;
+    $('modal-delete').textContent = 'Confirmar exclusão';
+    return;
+  }
   window.orion.deleteProfile(editingId).then(s => { closeModal(); render(s); });
 };
 $('add-tab').onclick = () => window.orion.addTab().then(render);
@@ -438,6 +557,7 @@ $('find-row').hidden = true;
 document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
+  if ((modalMode || drawerMode) && e.key !== 'Escape') return;
   if (mod && k === 't') { e.preventDefault(); window.orion.addTab().then(render); }
   else if (mod && k === 'l') { e.preventDefault(); $('address').focus(); $('address').select(); }
   else if (mod && k === 'f') { e.preventDefault(); openFind(); }
@@ -445,6 +565,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') {
     if (modalMode === 'profile') closeModal();
     else if (modalMode === 'group') closeGroupModal();
+    else if (modalMode === 'menu') window.orion.closeModal();
     else if (drawerMode) window.orion.closeDrawer();
     else if (!$('find-row').hidden) closeFind(); }
 });
@@ -456,10 +577,12 @@ window.orion.onShortcut((k) => {
 });
 
 // Menus do cabeçalho: Arquivo, Ajuda e ☰ — desenho próprio Orion, teclado e foco visível.
-let openMenuKind = null;
+let openMenuKind = null, menuRendered = false;
 function toggleMenu(kind) {
+  if (modalMode !== 'menu') { window.orion.openMenu(kind); return; }
   const box = $('main-menu');
   if (!box.hidden && openMenuKind === kind) { box.hidden = true; openMenuKind = null; return; }
+  if (!state) return;
   openMenuKind = kind;
   box.classList.toggle('from-menubar', kind !== 'main');
   box.hidden = false;
@@ -470,7 +593,7 @@ function toggleMenu(kind) {
     b.disabled = !!disabled;
     b.append(el('span', '', label));
     if (hint) b.append(el('small', '', hint));
-    b.onclick = () => { box.hidden = true; openMenuKind = null; fn(); };
+    b.onclick = () => { box.hidden = true; openMenuKind = null; window.orion.closeModal(); fn(); };
     return b;
   };
   const openDrawer = (name) => () => window.orion.openDrawer(name).then(render);
@@ -479,16 +602,12 @@ function toggleMenu(kind) {
     item('Nova aba (perfil da aba atual)', () => window.orion.addTab().then(render), 'Ctrl+T'),
     ...s.profiles.map(p => item('Nova aba em: ' + p.name,
       () => window.orion.addTab(p.id).then(render))),
-    item('Nova janela', () => window.orion.newWindow(), 'Ctrl+N'),
-    item('Novo perfil (sem limite)', () => openModal(null)),
+    item('Novo perfil (sem limite)', () => window.orion.openProfileModal(null, 'edit')),
     item('Novo grupo de abas', () => openGroupModal({})),
     el('hr'),
     item('Abrir arquivo…', () => window.orion.openFile().then(render), 'Ctrl+O'),
     item('Salvar página…', () => window.orion.savePage(), 'Ctrl+S'),
     item('Imprimir…', () => window.orion.printPage(), 'Ctrl+P'),
-    el('hr'),
-    item('🧩 Extensões', openDrawer('extensions')),
-    item('⚙ Configurações do perfil', openDrawer('settings')),
     el('hr'),
     item('Sair', () => window.orion.quit(), 'Ctrl+Q'),
   ];
@@ -501,20 +620,13 @@ function toggleMenu(kind) {
     item('Atalhos de teclado', () => window.orion.shortcuts()),
     item('Relatar um problema…', () => window.orion.reportProblem()),
   ];
+  // Um caminho só por função: Arquivo/Ajuda no cabeçalho, gavetas na barra
+  // lateral; o ☰ guarda só exibição/busca, sem repetir os outros menus.
   const mainItems = () => [
-    ...fileItems().slice(0, -2),
-    el('hr'),
-    item('★ Favoritos', openDrawer('bookmarks')),
-    item('🕘 Histórico', openDrawer('history')),
-    item('⬇ Downloads', openDrawer('downloads')),
-    el('hr'),
     item((s.verticalTabs ? '✓ ' : '') + 'Abas verticais',
       () => window.orion.setVerticalTabs(!s.verticalTabs).then(render)),
-    item('Zoom: ' + Math.round((s.zoom || 1) * 100) + '%  (+ / − / 100%)', () => {}, ''),
     item('Buscar na página', openFind, 'Ctrl+F'),
     item('Tela cheia', () => window.orion.fullscreen(), 'F11'),
-    el('hr'),
-    ...helpItems(),
   ];
   box.replaceChildren(...(kind === 'file' ? fileItems() : kind === 'help' ? helpItems() : mainItems()));
   const first = box.querySelector('.menu-item:not(:disabled)');
@@ -525,18 +637,21 @@ $('file-menu-btn').onclick = (e) => { e.stopPropagation(); toggleMenu('file'); }
 $('help-menu-btn').onclick = (e) => { e.stopPropagation(); toggleMenu('help'); };
 $('main-menu-btn').onclick = (e) => { e.stopPropagation(); toggleMenu('main'); };
 document.addEventListener('click', (e) => {
-  if (!$('main-menu').hidden && !$('main-menu').contains(e.target)) { $('main-menu').hidden = true; openMenuKind = null; }
+  if (modalMode === 'menu' && !$('main-menu').contains(e.target)) window.orion.closeModal();
+  else if (!$('main-menu').hidden && !$('main-menu').contains(e.target)) { $('main-menu').hidden = true; openMenuKind = null; }
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { $('main-menu').hidden = true; openMenuKind = null; }
 });
 
+if (window.ResizeObserver) new ResizeObserver(() => syncChromeHeight()).observe($('chrome'));
 window.orion.onState(render);
 window.orion.getState().then(render);
 // View do modal: abre o formulário pedido, já preenchido quando é edição.
 if (modalMode === 'profile') {
   const id = urlParams.get('id');
-  openModal(id ? { id, name: urlParams.get('name') || '', color: urlParams.get('color') || '#f97316' } : null);
+  openModal(id ? { id, name: urlParams.get('name') || '', color: urlParams.get('color') || '#f97316',
+    profileCount: Number(urlParams.get('count')) || 1 } : null, urlParams.get('action'));
 } else if (modalMode === 'group') {
   openGroupModal({ groupId: urlParams.get('groupId') || null, tabId: urlParams.get('tabId') || null,
     name: urlParams.get('name') || '', color: urlParams.get('color') || '#f97316' });

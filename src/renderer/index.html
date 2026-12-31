@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https:; style-src 'self'; script-src 'self'">
 <title>Orion Navegador</title>
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -33,6 +33,7 @@
     <button id="main-menu-btn" title="Menu do Orion" aria-label="Menu do Orion" aria-haspopup="menu">☰</button>
   </div>
   <div id="store-banner" hidden role="region" aria-label="Instalar extensão da loja"></div>
+  <div id="dup-banner" hidden role="region" aria-label="Perfis duplicados vazios"></div>
   <div id="find-row" hidden>
     <input id="find-input" type="text" placeholder="Buscar na página" spellcheck="false">
     <span id="find-count"></span>
@@ -54,9 +55,10 @@
 <div id="modal" hidden>
   <form id="modal-form">
     <h2 id="modal-title">Perfil</h2>
-    <label>Nome <input id="modal-name" maxlength="40" required></label>
-    <label>Cor <input id="modal-color" type="color" value="#8b5cf6"></label>
-    <p id="modal-warn" hidden>Excluir apaga login, cookies, histórico e extensões deste perfil. Não tem volta.</p>
+    <label id="modal-name-field">Nome <input id="modal-name" maxlength="40" required></label>
+    <p id="modal-name-note" hidden aria-live="polite"></p>
+    <label id="modal-color-field">Cor <input id="modal-color" type="color" value="#8b5cf6"></label>
+    <p id="modal-warn" hidden>Excluir este perfil apaga login, cookies, histórico, favoritos, extensões, abas e dados dele. Os outros perfis não são apagados. Não tem volta.</p>
     <div class="modal-actions">
       <button type="button" id="modal-delete">Excluir perfil</button>
       <span class="spacer"></span>
