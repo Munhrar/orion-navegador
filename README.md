@@ -23,7 +23,7 @@ npm start
 - **Downloads** com lista, progresso, cancelar, abrir arquivo/pasta (gaveta ⬇), salvos na pasta Downloads sem sobrescrever.
 - **Buscar na página** (Ctrl+F), **zoom** por aba (botões, Ctrl+/−/0), imprimir, tela cheia, salvar página.
 - **Bloqueio básico de rastreadores** por lista de domínios embutida, ligado por padrão e desligável por perfil (⚙ ou menu do perfil).
-- **Extensões por perfil, sem trabalho**: botão **🛒 Loja** na barra principal (e no menu) abre a Chrome Web Store numa aba do perfil; na página de uma extensão aparece a faixa **Instalar no Orion** no topo — um clique, confirmação simples na própria faixa e instala neste perfil, sem abrir gaveta. A gaveta 🧩 continua como alternativa (colar URL/ID, arquivo `.crx`/`.zip`, listar e remover). Aviso honesto: o motor suporta parte das extensões do Chrome; as que dependem de APIs exclusivas do Chrome podem não funcionar.
+- **Extensões por perfil, sem trabalho, num lugar só**: a gaveta **🧩 Extensões** (barra lateral ou menu Arquivo) reúne tudo — abrir a Chrome Web Store, instalar a extensão da página aberta, colar URL/ID, arquivo `.crx`/`.zip`, listar e remover. Na página de uma extensão também aparece a faixa **Instalar no Orion** no topo — um clique, confirmação simples na própria faixa e instala neste perfil. Aviso honesto: o motor suporta parte das extensões do Chrome; as que dependem de APIs exclusivas do Chrome podem não funcionar.
 - **Painéis Orion** na barra lateral, sob demanda e em view isolada:
   - **Merlin Driver** — abre o painel web local (`127.0.0.1:8973`, app do Merlin precisa estar aberto e pede o token dele).
   - **Orion PDF Edit** e **Criador de Currículos** — espaço reservado (sem código neste workspace).
@@ -63,8 +63,14 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 - Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
 - Android em `android/` (adiantado a pedido do Daniel): perfis ilimitados, minSdk 21, matriz de compatibilidade em `android/README.md`; APK pelo workflow Build Android. Sem gerenciador de senhas (Fase 2) e sem sincronização (pelo meio do próprio usuário) ainda.
 - Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
+## Novidades da v0.3.3
+
+- Menus Arquivo e Ajuda no cabeçalho, com o mesmo conteúdo dos outros navegadores.
+- Extensões num lugar só: gaveta com loja, instalar da página, URL/ID, arquivo, listar e remover.
+
 ## Novidades da v0.3.2
 
+- Botões **Arquivo** e **Ajuda** visíveis no cabeçalho, com o conteúdo dos outros navegadores (nova aba/janela, abrir arquivo, salvar, imprimir, configurações, sair; sobre/versão, atualizações, atalhos, relatar problema) — só itens que funcionam.
 - Cabeçalho como navegador normal: perfis no topo, abas em linha própria ocupando a largura toda sem barra de rolagem, endereço abaixo.
 
 ## Novidades da v0.3.1
