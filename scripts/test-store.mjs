@@ -470,7 +470,7 @@ check('modal de perfil: view no topo, claro, cancelar/concluir restaura', () => 
   assert.ok(preload.includes('openProfileModal'), 'ponte do modal');
   assert.ok(app.includes('window.orion.openProfileModal(profile ? profile.id : null, action)'),
     '+ Perfil abre o modal do topo, não o escondido atrás da página');
-  assert.ok(app.includes("if (modalMode) window.orion.closeModal()"),
+  assert.ok(app.includes("if (modalMode) window.orion.closeModal(modalMode)"),
     'cancelar/concluir fecha e restaura');
   assert.ok(app.includes("if (e.target === $('modal')) closeModal()"), 'clique fora cancela');
   assert.ok(css.includes('body.modal-mode #modal'), 'fundo translúcido no modo modal');
@@ -527,7 +527,7 @@ check('menu … no cabeçalho (sem Arquivo/Ajuda), só itens que funcionam', () 
   for (const label of ['Nova guia', 'Nova janela', 'Nova janela privativa', '★ Favoritos',
     '🕘 Histórico', '⬇ Downloads', '🧩 Extensões',
     'Excluir dados de navegação', 'Imprimir…', 'Traduzir esta página', 'Tela dividida',
-    'Captura de tela', 'Localizar na página', '⚙ Configurações',
+    'Captura de tela', 'Localizar na página', 'Configurações',
     'Fechar o Orion', 'Abrir arquivo…', 'Salvar página…',
     'Novo perfil (sem limite)', 'Novo grupo de abas', 'Favoritar esta página'])
     assert.ok(app.includes(label), 'menu …: ' + label);
@@ -563,7 +563,7 @@ check('menu … por categorias: cada item na categoria certa, sem duplicar', () 
   for (const t of ['★ Favoritos', '🕘 Histórico', '⬇ Downloads', '🧩 Extensões',
     'Abrir arquivo…', 'Excluir dados de navegação'])
     assert.ok(ferr.includes(t), 'Ferramentas: ' + t);
-  assert.ok(conf.includes("item('⚙ Configurações', openDrawer('settings'))"), 'Configurações na categoria dela');
+  assert.ok(conf.includes("['Configurações', [], () => window.orion.openDrawer('settings')"), 'Configurações é ação direta, sem submenu');
   for (const t of ['Sobre o Orion Navegador', 'Verificar atualizações', 'Atualizar agora',
     'Atalhos de teclado', 'Relatar um problema…'])
     assert.ok(ajuda.includes(t), 'Ajuda: ' + t);
@@ -577,8 +577,11 @@ check('menu … por categorias: cada item na categoria certa, sem duplicar', () 
   assert.ok(app.includes('b.onclick = () => { fn(); close(); }'),
     'item do menu … executa a ação antes de fechar a view');
   assert.ok(!app.includes('close(); fn();'), 'nunca fechar o menu antes da ação');
-  assert.ok(app.includes("item('⚙ Configurações', openDrawer('settings'))"),
-    'Configurações abre pelo menu …');
+  assert.ok(app.includes("b.onclick = action ? () => { action(); close(); }"),
+    'clicar em Configurações abre direto a tela cheia');
+  assert.ok(!app.includes("item('⚙ Configurações'"), 'sem submenu de um item só');
+  assert.ok(app.includes("window.orion.closeModal('menu')"),
+    'fechar o menu não fecha as Configurações recém-abertas');
 });
 check('extensões num lugar só: sem botão Loja, gaveta com todas as opções', () => {
   const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
@@ -698,9 +701,9 @@ check('× em aba fecha aba; × em perfil FECHA perfil; excluir é separado e con
   const preload = fs.readFileSync(new URL('../src/main/preload.js', import.meta.url), 'utf8');
   const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
   assert.ok(app.includes("el('button', 'close', '×')"), '× visível em cada aba');
-  assert.ok(app.includes("close.title = 'Fechar aba'"), '× da aba fecha a aba');
+  assert.ok(app.includes("close.title = s.tabs.length <= 1 ? 'Fechar aba e o Orion' : 'Fechar aba'"), '× da aba fecha a aba');
   assert.ok(app.includes('window.orion.closeTab(t.id)'), '× da aba chama fechar aba');
-  assert.ok(app.includes("el('span', 'profile-close', '×')"), '× visível em cada perfil');
+  assert.ok(app.includes("el('button', 'profile-close', '×')"), '× visível em cada perfil');
   assert.ok(app.includes("'Fechar perfil ' + p.name"), '× do perfil fecha o perfil');
   assert.ok(app.includes('window.orion.closeProfile(p.id)'), '× do perfil chama fechar, não excluir');
   assert.ok(!app.includes("closeProfile.onclick = (e) => { e.stopPropagation();\n      window.orion.openProfileModal(p.id, 'delete')"),
@@ -719,7 +722,7 @@ check('× em aba fecha aba; × em perfil FECHA perfil; excluir é separado e con
   assert.ok(app.includes('window.orion.deleteProfile(editingId)'), 'confirmar exclui de verdade');
   // Último perfil: aviso claro e trava em todas as camadas
   assert.ok(app.includes('É preciso manter um perfil'), 'aviso de manter um perfil');
-  assert.ok(app.includes('Não dá para fechar o único perfil aberto'), '× do único aberto avisa');
+  assert.ok(app.includes('Fechar perfil ' + "' + p.name + ' e o Orion"), '× do único perfil fecha perfil e Orion');
   assert.ok(app.includes('editingProfileCount <= 1'), 'modal trava o último perfil');
   assert.ok(main.includes('store.state.profiles.length <= 1'), 'IPC trava o último perfil');
   assert.ok(main.includes("'Excluir perfil…'"), 'menu do perfil tem Excluir perfil');
@@ -797,7 +800,7 @@ check('auditoria: interface — CSP de ícones, menu no topo, gaveta preserva di
   assert.ok(app.includes("window.orion.openMenu('main')"), 'menu abre em view no topo, não atrás da página');
   assert.ok(main.includes("openModalView('menu'"), 'menu na view do topo');
   assert.ok(app.includes('savedInput'), 'gaveta preserva o que foi digitado');
-  assert.ok(app.includes('pressable'), '×/✎ acionáveis por teclado');
+  assert.ok(app.includes('bindPressAction') && app.includes("e.key === 'Enter' || e.key === ' '"), '×/✎ acionáveis por teclado');
   assert.ok(fs.existsSync(new URL('../src/renderer/error.html', import.meta.url)), 'página de erro existe');
   assert.ok(main.includes('did-fail-load'), 'falha de navegação mostra erro, não branco');
   assert.ok(main.includes('certificate-error'), 'certificado inválido pergunta');
@@ -1020,7 +1023,106 @@ check('refino 0.3.9: submenu, × da aba, lateral Brave', () => {
   assert.ok(css.includes('grid-template-columns: 190px 1fr'), 'submenu ao lado da categoria');
   assert.ok(app.includes("const b = el('div', 'tab'"), 'aba não é button arrastável');
   assert.ok(app.includes("const close = el('button', 'close', '×')")
-    && app.includes('close.onmousedown'), '× da aba é botão de verdade e fecha');
+    && app.includes('bindPressAction(close,'), '× da aba é botão de verdade e fecha');
   for (const id of ['merlin', 'pdf', 'curriculos'])
     assert.ok(app.includes(id + ': \'<svg'), 'ícone Orion: ' + id);
+});
+
+check('0.3.10: clique real no ×, última aba/perfil, atalho garantido, Configurações direto', () => {
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  const preload = fs.readFileSync(new URL('../src/main/preload.js', import.meta.url), 'utf8');
+  const nsh = fs.readFileSync(new URL('../build/installer.nsh', import.meta.url), 'utf8');
+  // Simula o gesto real numa aba arrastável: pointerdown -> mousedown ->
+  // dragstart -> click. A ação tem que rodar UMA vez, já no apertar.
+  const src = app.slice(app.indexOf('function bindPressAction'),
+    app.indexOf('\n}\n', app.indexOf('function bindPressAction')) + 3);
+  const bindPressAction = new Function(src + '; return bindPressAction;')();
+  class FakeControl {
+    constructor() { this.handlers = {}; this.draggable = true; }
+    addEventListener(type, fn) { (this.handlers[type] ||= []).push(fn); }
+    dispatch(type, button = 0) {
+      const e = { button, prevented: false, stopped: false,
+        preventDefault() { this.prevented = true; },
+        stopPropagation() { this.stopped = true; } };
+      for (const fn of this.handlers[type] || []) fn(e);
+      return e;
+    }
+  }
+  for (const gesto of [['pointerdown', 'mousedown', 'dragstart', 'click'],
+                       ['mousedown', 'click'], ['click']]) {
+    const ctl = new FakeControl(); let vezes = 0;
+    bindPressAction(ctl, () => vezes++);
+    assert.equal(ctl.draggable, false, '× nunca arrasta');
+    for (const type of gesto) {
+      const e = ctl.dispatch(type);
+      assert.ok(e.prevented && e.stopped, type + ' não vaza para a aba/perfil pai');
+    }
+    assert.equal(vezes, 1, 'gesto ' + gesto.join('+') + ' fecha uma vez só');
+  }
+  const ctlK = new FakeControl(); let vezesK = 0;
+  bindPressAction(ctlK, () => vezesK++);
+  ctlK.dispatch('keydown'); // sem key: não dispara
+  for (const fn of ctlK.handlers.keydown) fn({ key: 'Enter',
+    preventDefault() {}, stopPropagation() {} });
+  ctlK.dispatch('click');
+  assert.equal(vezesK, 1, 'Enter fecha uma vez só');
+  const ctlR = new FakeControl(); let vezesR = 0;
+  bindPressAction(ctlR, () => vezesR++);
+  ctlR.dispatch('pointerdown', 2); ctlR.dispatch('mousedown', 2);
+  assert.equal(vezesR, 0, 'botão direito não fecha');
+  assert.ok(app.includes('bindPressAction(close,') && app.includes('bindPressAction(closeProfile,'),
+    '× da aba e do perfil usam o clique à prova de arrasto');
+  // Última aba: fecha sem recriar idêntica; próxima abertura recria.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-ultima-'));
+  const file = path.join(dir, 'estado.json');
+  const st = new Store(file);
+  const prof = st.state.profiles[0], tab = prof.tabs[0];
+  assert.equal(st.closeTab(prof.id, tab.id), true);
+  assert.equal(st.openTabs().length, 0, 'última aba fecha de verdade, sem clone');
+  const back = new Store(file);
+  assert.equal(back.openTabs().length, 1, 'próxima abertura recria a aba inicial');
+  // Único perfil aberto: fecha (preserva dados); próxima abertura reabre.
+  back.addHistory(back.state.profiles[0].id, 'https://exemplo.com/', 'Exemplo');
+  assert.ok(back.closeProfile(back.state.profiles[0].id), 'único perfil fecha');
+  assert.equal(back.openTabs().length, 0);
+  const back2 = new Store(file);
+  assert.equal(back2.state.profiles[0].open, true, 'perfil reabre na próxima abertura');
+  assert.equal(back2.state.profiles[0].history.length, 1, 'dados preservados');
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.ok(main.includes('function quitIfNoOpenTabs()')
+    && main.includes('else if (quitIfNoOpenTabs()) return;'),
+    'sem aba aberta, o Orion fecha');
+  // Atalho garantido e único, em todos os estados da área de trabalho.
+  const { desktopShortcutPlan } = createRequire(import.meta.url)('../src/main/lib.js');
+  const base = { platform: 'win32', packaged: true,
+    userDesktop: 'C:\\Users\\danie\\Desktop',
+    publicDesktop: 'C:\\Users\\Public\\Desktop' };
+  const user = 'C:\\Users\\danie\\Desktop\\Orion Navegador.lnk';
+  const pub = 'C:\\Users\\Public\\Desktop\\Orion Navegador.lnk';
+  assert.deepEqual(desktopShortcutPlan({ ...base, exists: () => false }),
+    { create: user, remove: [], keep: null }, 'nenhum atalho: cria');
+  assert.deepEqual(desktopShortcutPlan({ ...base, exists: f => f === user }),
+    { create: user, remove: [], keep: null }, 'só do usuário: atualiza alvo');
+  assert.deepEqual(desktopShortcutPlan({ ...base, exists: f => f === pub }),
+    { create: null, remove: [], keep: pub }, 'só público: mantém um só');
+  assert.deepEqual(desktopShortcutPlan({ ...base, exists: () => true }),
+    { create: user, remove: [pub], keep: null }, 'dois: fica o do usuário');
+  assert.deepEqual(desktopShortcutPlan({ ...base, packaged: false, exists: () => false }),
+    { create: null, remove: [], keep: null }, 'dev não cria atalho');
+  assert.ok(main.includes('ensureDesktopShortcut()')
+    && main.includes('shell.writeShortcutLink(plan.create'), 'app garante o atalho ao abrir');
+  assert.ok(nsh.includes('CreateShortcut "$DESKTOP\\Orion Navegador.lnk"')
+    && nsh.indexOf('CreateShortcut "$DESKTOP') > nsh.indexOf('msiexec /x'),
+    'instalador recria o atalho depois de limpar os antigos');
+  assert.ok(main.includes('offerTaskbarPin()')
+    && main.includes('Fixar na barra de tarefas')
+    && main.includes('Não mostrar de novo'), 'oferece fixar na barra com instrução');
+  // Configurações direto + fechar menu não fecha a tela recém-aberta.
+  assert.ok(app.includes("['Configurações', [], () => window.orion.openDrawer('settings')"),
+    'Configurações sem submenu intermediário');
+  assert.ok(preload.includes("closeModal: (kind) => inv('ui:close-modal', { kind:"),
+    'ponte leva qual view fechar');
+  assert.ok(main.includes('if (!kind || modalKind === kind) closeModalView();'),
+    'main só fecha a view pedida');
 });
