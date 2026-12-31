@@ -17,7 +17,7 @@ npm start
 
 ## O que funciona na Fase 1
 
-- **Perfis ilimitados** com isolamento real pelo motor (session partition `persist:perfil-<id>`): criar, renomear, cor, excluir (apaga os dados do perfil), menu de contexto do perfil. Nome repetido é numerado automaticamente para um nome único (2 → 3 → 4; "Novo perfil" → "Novo perfil (2)"), com aviso no formulário antes de salvar; perfis antigos já duplicados não são apagados nem renomeados sozinhos.
+- **Perfis ilimitados** com isolamento real pelo motor (session partition `persist:perfil-<id>`): criar, renomear, cor, excluir (apaga os dados do perfil), menu de contexto do perfil. Nome repetido é numerado automaticamente para um nome único (2 → 3 → 4; "Novo perfil" → "Novo perfil (2)"), com aviso no formulário antes de salvar; perfis antigos já duplicados são renomeados automaticamente na abertura para nome único (ex.: Principal, 1, 2, 2, 3 abre como Principal, 1, 2, 4, 3), preservando login e todos os dados — nada é apagado.
 - **Abas por perfil**: preguiçosas e **dormentes** (view descartada após 10 min de inatividade, economia de RAM), fixar, duplicar, fechar outras, mover para outro perfil (menu de contexto da aba).
 - **Favoritos e histórico por perfil** (estrela/Ctrl+D, gavetas ★/🕘), página de **nova aba** com identidade Orion, favoritos e recentes do perfil.
 - **Downloads** com lista, progresso, cancelar, abrir arquivo/pasta (gaveta ⬇), salvos na pasta Downloads sem sobrescrever.
@@ -63,10 +63,14 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 - Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
 - Android em `android/` (adiantado a pedido do Daniel): perfis ilimitados, minSdk 21, matriz de compatibilidade em `android/README.md`; APK pelo workflow Build Android. Sem gerenciador de senhas (Fase 2) e sem sincronização (pelo meio do próprio usuário) ainda.
 - Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
+## Novidades da v0.3.5
+
+- Perfil com nome duplicado é renomeado automaticamente ao abrir (segundo "2" vira "4"), preservando login e dados.
+
 ## Novidades da v0.3.4
 
 - **Auditoria profunda antes de enviar**: menus Arquivo/Ajuda/☰ abrem por cima da página (antes ficavam escondidos atrás dela) e sem duplicar — Arquivo/Ajuda só no cabeçalho, ☰ só exibição/busca, menu nativo escondido.
-- **Perfil duplicado fechado na origem**: clique duplo/Enter repetido não cria dois perfis, nome repetido vira nome único e, se já houver duplicado vazio sem login, o Orion oferece limpar só os vazios — perfil com dados nunca é apagado.
+- **Perfil duplicado fechado na origem**: clique duplo/Enter repetido não cria dois perfis, nome repetido vira nome único e duplicado antigo é renomeado automaticamente na abertura (segundo "2" vira "4"), preservando login/dados e sem depender de faixa na tela — perfil com dados nunca é apagado.
 - **Atualização silenciosa sem loop**: falha de instalação é registrada e adia 24h, instalador amarrado à versão e conferido por SHA-256, sem reabertura duplicada e com o formato certo para cada instalação (.exe/.msi/AppImage/.deb).
 - **Navegação e segurança**: página que falha mostra erro com tentar de novo, site não navega para arquivo local, permissões (câmera/localização/notificações) perguntam, certificado inválido avisa e ícones/avatar das abas voltam a carregar.
 
