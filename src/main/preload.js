@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 const inv = (channel, arg) => ipcRenderer.invoke(channel, arg || {});
 contextBridge.exposeInMainWorld('orion', {
   getState: () => inv('state:get'),
-  setChromeHeight: (height) => inv('ui:chrome-height', { height }),
+  setChromeHeight: (height, left) => inv('ui:chrome-height', { height, left }),
   addProfile: (name, color) => inv('profile:add', { name, color }),
   renameProfile: (id, name, color) => inv('profile:rename', { id, name, color }),
   deleteProfile: (id) => inv('profile:delete', { id }),
@@ -36,7 +36,16 @@ contextBridge.exposeInMainWorld('orion', {
   installUpdate: () => inv('update:install'),
   postponeUpdate: () => inv('update:postpone'),
   openUpdate: () => inv('update:open'),
+  createGroup: (name, color, tabId) => inv('group:create', { name, color, tabId }),
+  renameGroup: (groupId, name, color) => inv('group:rename', { groupId, name, color }),
+  toggleGroup: (groupId) => inv('group:toggle', { groupId }),
+  closeGroup: (groupId) => inv('group:close', { groupId }),
+  ungroup: (groupId) => inv('group:ungroup', { groupId }),
+  assignTabGroup: (tabId, groupId) => inv('tab:assign-group', { tabId, groupId }),
+  reorderTab: (tabId, targetTabId) => inv('tab:reorder', { tabId, targetTabId }),
+  setVerticalTabs: (on) => inv('ui:vertical-tabs', { on }),
   contextTab: (tabId) => inv('menu:tab', { tabId }),
+  contextGroup: (groupId) => inv('menu:group', { groupId }),
   contextProfile: (id) => inv('menu:profile', { id }),
   newWindow: () => inv('app:new-window'),
   printPage: () => inv('app:print'),
@@ -44,4 +53,5 @@ contextBridge.exposeInMainWorld('orion', {
   about: () => inv('app:about'),
   onState: (fn) => ipcRenderer.on('state:changed', (_e, s) => fn(s)),
   onShortcut: (fn) => ipcRenderer.on('ui:shortcut', (_e, k) => fn(k)),
+  onGroupEdit: (fn) => ipcRenderer.on('ui:group-edit', (_e, g) => fn(g)),
 });
