@@ -64,6 +64,10 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 - Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
 - Android em `android/` (adiantado a pedido do Daniel): perfis ilimitados, minSdk 21, matriz de compatibilidade em `android/README.md`; APK pelo workflow Build Android. Sem gerenciador de senhas (Fase 2) e sem sincronização (pelo meio do próprio usuário) ainda.
 - Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
+## Novidades da v0.3.8
+
+- **Configurações abre pelo menu …**: o item fechava a view do menu antes de executar a ação, e o pedido de abrir era rejeitado — nada acontecia. Agora a ação roda antes de fechar (vale para todos os itens do menu e para “Abrir nova guia agora” nas Configurações).
+
 ## Novidades da v0.3.7
 
 - **Menu … organizado por categorias**: Guias e janelas · Perfil (novo perfil, reabrir perfil, nova guia em perfil, novo grupo de abas) · Página (favoritar, zoom, imprimir, traduzir, captura, localizar, salvar) · Ferramentas (favoritos, histórico, downloads, extensões, abrir arquivo, excluir dados) · Configurações · Ajuda — sem item solto nem duplicado.

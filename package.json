@@ -71,5 +71,5 @@
     "start": "electron .",
     "test": "node scripts/test-store.mjs"
   },
-  "version": "0.3.7"
+  "version": "0.3.8"
 }
