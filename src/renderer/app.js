@@ -22,12 +22,20 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const pressable = (span) => { span.tabIndex = 0; span.setAttribute('role', 'button');
   span.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); span.click(); } };
   return span; };
+// Ícones dos produtos Orion: mesmo desenho/gradiente da marca (roxo→ciano,
+// detalhe laranja), um glifo por produto — estilo barra lateral do Brave.
+const PANEL_SVG = {
+  orion: '<svg viewBox="0 0 24 24"><defs><linearGradient id="og" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#06b6d4"/></linearGradient></defs><circle cx="12" cy="12" r="3.2" fill="#f97316"/><ellipse cx="12" cy="12" rx="10" ry="4.2" fill="none" stroke="url(#og)" stroke-width="2" transform="rotate(-24 12 12)"/></svg>',
+  merlin: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="#f97316"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l2.5 2.5M16.5 16.5L19 19M19 5l-2.5 2.5M7.5 16.5L5 19" stroke="#06b6d4" stroke-width="2" stroke-linecap="round"/></svg>',
+  pdf: '<svg viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6z" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-linejoin="round"/><path d="M14 2v5h5" fill="none" stroke="#06b6d4" stroke-width="2"/><path d="M9 17c2-4 4-4 6 0" fill="none" stroke="#f97316" stroke-width="2" stroke-linecap="round"/></svg>',
+  curriculos: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.4" fill="none" stroke="#06b6d4" stroke-width="2"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="8" r="1.2" fill="#f97316"/></svg>',
+};
 const fmtBytes = (n) => !n ? '0 B' : n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB' : (n/1048576).toFixed(1) + ' MB';
 
 function syncChromeHeight() {
   if (drawerMode || modalMode) return; // gaveta/modal não reportam altura
   requestAnimationFrame(() => {
-    const left = document.body.classList.contains('vertical-tabs') ? 56 + 220 : 56;
+    const left = document.body.classList.contains('vertical-tabs') ? 44 + 220 : 44;
     const h = $('chrome').offsetHeight;
     document.documentElement.style.setProperty('--chrome-h', h + 'px');
     window.orion.setChromeHeight(h, left);
@@ -79,7 +87,8 @@ function render(s) {
   // (o nome fica no title/aria-label, para leitor de tela e dica ao passar).
   $('sidebar').replaceChildren(...s.panels.map(p => {
     const b = el('button', 'panel-btn' + (s.openPanelId === p.id ? ' active' : '') + (p.kind === 'reserved' ? ' reserved' : ''));
-    const icon = el('span', 'panel-icon', p.icon); icon.setAttribute('aria-hidden', 'true');
+    const icon = el('span', 'panel-icon'); icon.setAttribute('aria-hidden', 'true');
+    icon.innerHTML = PANEL_SVG[p.id] || PANEL_SVG.orion; // identidade Orion, sem emoji/texto
     b.append(icon);
     b.title = p.name + (p.kind === 'reserved' ? ' — ainda em produção' : ' — abrir painel');
     b.setAttribute('aria-label', b.title);
@@ -185,17 +194,23 @@ function renderStoreBanner(s) {
 // recolher esconde as abas do grupo (a ativa nunca some). Arrastar aba
 // para um grupo ou sobre outra aba; menu do botão direito também agrupa.
 function tabButton(s, t, group) {
-  const b = el('button', 'tab' + (t.id === s.activeTabId ? ' active' : '') + (t.dormant ? ' dormant' : '')
+  const b = el('div', 'tab' + (t.id === s.activeTabId ? ' active' : '') + (t.dormant ? ' dormant' : '')
     + (group ? ' in-group' : ''));
   if (group) b.style.setProperty('--gcolor', group.color);
-  b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', t.id === s.activeTabId ? 'true' : 'false');
+  b.setAttribute('role', 'tab'); b.tabIndex = 0;
+  b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); window.orion.setTab(t.id).then(render); } }; b.setAttribute('aria-selected', t.id === s.activeTabId ? 'true' : 'false');
   b.draggable = true;
   b.title = (t.dormant ? 'Dormente (economia de memória) — ' : '') + (t.url || '')
     + ' · Perfil: ' + (t.profileName || '') + (group ? ' · Grupo: ' + group.name : '');
   b.style.setProperty('--pcolor', t.profileColor || '#8b5cf6');
-  const close = pressable(el('span', 'close', '×')); close.title = 'Fechar aba';
+  // Botão de verdade (não span dentro de button arrastável: o clique no ×
+  // era engolido pelo arrasto/botão pai e a aba não fechava).
+  const close = el('button', 'close', '×'); close.type = 'button'; close.title = 'Fechar aba';
   close.setAttribute('aria-label', 'Fechar aba ' + (t.title || t.url || ''));
-  close.onclick = (e) => { e.stopPropagation(); window.orion.closeTab(t.id).then(render); };
+  close.draggable = false;
+  close.onmousedown = (e) => e.stopPropagation();
+  close.onclick = (e) => { e.preventDefault(); e.stopPropagation();
+    window.orion.closeTab(t.id).then(render).catch(() => window.orion.getState().then(render).catch(() => {})); };
   // Ícone da aba: avatar da assistente (Muse) ou favicon do site.
   const iconUrl = t.icon || t.favicon;
   if (iconUrl) {
@@ -787,53 +802,77 @@ function toggleMenu(kind) {
   // Categorias claras, cada item na sua, sem solto nem duplicado:
   // Guias e janelas · Perfil (perfil+grupos) · Página (favoritar/zoom) ·
   // Ferramentas · Configurações · Ajuda.
-  box.replaceChildren(
-    head('Guias e janelas'),
-    item('Nova guia', () => window.orion.addTab().then(render), 'Ctrl+T'),
-    item('Nova janela', () => window.orion.newWindow().then(render), 'Ctrl+N'),
-    item('Nova janela privativa', () => window.orion.newPrivateWindow().then(render),
-      'sessão efêmera'),
-    item((s.verticalTabs ? '✓ ' : '') + 'Guias verticais',
-      () => window.orion.setVerticalTabs(!s.verticalTabs).then(render)),
-    ...(s.splitTabId
-      ? [item('Fechar tela dividida', () => window.orion.splitTab(null).then(render))]
-      : others.slice(0, 6).map(t => item('Tela dividida com: ' + (t.title || t.url),
-          () => window.orion.splitTab(t.id).then(render)))),
-    item('Fechar o Orion', () => window.orion.quit(), 'Ctrl+Q'),
-    head('Perfil'),
-    item('Novo perfil (sem limite)', () => window.orion.openProfileModal(null, 'edit')),
-    ...(s.allProfiles || []).filter(p => !p.open).map(p =>
-      item('Reabrir perfil: ' + p.name, () => window.orion.reopenProfile(p.id).then(render))),
-    ...(s.profiles || []).map(p => item('Nova guia em: ' + p.name,
-      () => window.orion.addTab(p.id).then(render))),
-    item('Novo grupo de abas', () => openGroupModal({})),
-    head('Página'),
-    item(s.isBookmarked ? '★ Favoritada (clique para remover)' : '☆ Favoritar esta página',
-      () => window.orion.toggleBookmark().then(render), 'Ctrl+D'),
-    zoomRow,
-    item('Imprimir…', () => window.orion.printPage(), 'Ctrl+P'),
-    item('Traduzir esta página', () => window.orion.translatePage().then(render)),
-    item('Captura de tela', () => window.orion.screenshot().then(render)),
-    item('Localizar na página', () => window.orion.openFind(), 'Ctrl+F'),
-    item('Salvar página…', () => window.orion.savePage(), 'Ctrl+S'),
-    head('Ferramentas'),
-    item('★ Favoritos', openDrawer('bookmarks')),
-    item('🕘 Histórico', openDrawer('history')),
-    item('⬇ Downloads', openDrawer('downloads')),
-    item('🧩 Extensões', openDrawer('extensions')),
-    item('Abrir arquivo…', () => window.orion.openFile().then(render), 'Ctrl+O'),
-    item('Excluir dados de navegação', () => window.orion.clearBrowsingData().then(render)),
-    head('Configurações'),
-    item('⚙ Configurações', openDrawer('settings')),
-    head('Ajuda'),
-    item('Sobre o Orion Navegador (v' + s.version + ')', () => window.orion.about()),
-    item('Verificar atualizações', () => window.orion.checkUpdate().then(render)),
-    item(updateReady ? 'Atualizar agora (v' + s.update.latest + ')' : 'Atualizar agora',
-      () => window.orion.installUpdate().then(render), '', !updateReady),
-    item('Atalhos de teclado', () => window.orion.shortcuts()),
-    item('Relatar um problema…', () => window.orion.reportProblem()),
-  );
-  const first = box.querySelector('.menu-item:not(:disabled)');
+  // Categorias com submenu ao lado: lista curta à esquerda, opções da
+  // categoria à direita (hover, clique ou foco) — sem rolagem longa.
+  const cats = [
+    ['Guias e janelas', [
+      item('Nova guia', () => window.orion.addTab().then(render), 'Ctrl+T'),
+      item('Nova janela', () => window.orion.newWindow().then(render), 'Ctrl+N'),
+      item('Nova janela privativa', () => window.orion.newPrivateWindow().then(render), 'sessão efêmera'),
+      item((s.verticalTabs ? '✓ ' : '') + 'Guias verticais',
+        () => window.orion.setVerticalTabs(!s.verticalTabs).then(render)),
+      ...(s.splitTabId
+        ? [item('Fechar tela dividida', () => window.orion.splitTab(null).then(render))]
+        : others.slice(0, 6).map(t => item('Tela dividida com: ' + (t.title || t.url),
+            () => window.orion.splitTab(t.id).then(render)))),
+      item('Fechar o Orion', () => window.orion.quit(), 'Ctrl+Q'),
+    ]],
+    ['Perfil', [
+      item('Novo perfil (sem limite)', () => window.orion.openProfileModal(null, 'edit')),
+      ...(s.allProfiles || []).filter(p => !p.open).map(p =>
+        item('Reabrir perfil: ' + p.name, () => window.orion.reopenProfile(p.id).then(render))),
+      ...(s.profiles || []).map(p => item('Nova guia em: ' + p.name,
+        () => window.orion.addTab(p.id).then(render))),
+      item('Novo grupo de abas', () => openGroupModal({})),
+    ]],
+    ['Página', [
+      item(s.isBookmarked ? '★ Favoritada (clique para remover)' : '☆ Favoritar esta página',
+        () => window.orion.toggleBookmark().then(render), 'Ctrl+D'),
+      zoomRow,
+      item('Imprimir…', () => window.orion.printPage(), 'Ctrl+P'),
+      item('Traduzir esta página', () => window.orion.translatePage().then(render)),
+      item('Captura de tela', () => window.orion.screenshot().then(render)),
+      item('Localizar na página', () => window.orion.openFind(), 'Ctrl+F'),
+      item('Salvar página…', () => window.orion.savePage(), 'Ctrl+S'),
+    ]],
+    ['Ferramentas', [
+      item('★ Favoritos', openDrawer('bookmarks')),
+      item('🕘 Histórico', openDrawer('history')),
+      item('⬇ Downloads', openDrawer('downloads')),
+      item('🧩 Extensões', openDrawer('extensions')),
+      item('Abrir arquivo…', () => window.orion.openFile().then(render), 'Ctrl+O'),
+      item('Excluir dados de navegação', () => window.orion.clearBrowsingData().then(render)),
+    ]],
+    ['Configurações', [item('⚙ Configurações', openDrawer('settings'))]],
+    ['Ajuda', [
+      item('Sobre o Orion Navegador (v' + s.version + ')', () => window.orion.about()),
+      item('Verificar atualizações', () => window.orion.checkUpdate().then(render)),
+      item(updateReady ? 'Atualizar agora (v' + s.update.latest + ')' : 'Atualizar agora',
+        () => window.orion.installUpdate().then(render), '', !updateReady),
+      item('Atalhos de teclado', () => window.orion.shortcuts()),
+      item('Relatar um problema…', () => window.orion.reportProblem()),
+    ]],
+  ];
+  const catList = el('div', 'menu-cats'); catList.setAttribute('role', 'menu');
+  const sub = el('div', 'menu-sub'); sub.setAttribute('role', 'menu');
+  let openCat = 0;
+  const showCat = (i) => { openCat = i;
+    for (const [j, b] of [...catList.children].entries()) {
+      b.classList.toggle('active', j === i);
+      b.setAttribute('aria-expanded', j === i ? 'true' : 'false'); }
+    sub.replaceChildren(...cats[i][1]); };
+  cats.forEach(([name], i) => {
+    const b = el('button', 'menu-cat');
+    b.setAttribute('role', 'menuitem'); b.setAttribute('aria-haspopup', 'menu');
+    b.append(el('span', '', name), el('small', '', '›'));
+    b.onmouseenter = () => showCat(i);
+    b.onfocus = () => showCat(i);
+    b.onclick = () => showCat(i);
+    catList.append(b);
+  });
+  box.replaceChildren(catList, sub);
+  showCat(0);
+  const first = box.querySelector('.menu-cat');
   if (first) first.focus();
 }
 function toggleMainMenu(force) { if (force === false) { $('main-menu').hidden = true; openMenuKind = null; } else toggleMenu('main'); }

@@ -1,6 +1,6 @@
 * { box-sizing: border-box; margin: 0; font-family: system-ui, "Segoe UI", sans-serif; }
 body { background: #171221; color: #f3efff; overflow: hidden; }
-header { padding: 6px 10px 6px 66px; display: flex; flex-direction: column; gap: 6px;
+header { padding: 6px 10px 6px 52px; display: flex; flex-direction: column; gap: 6px;
   background: linear-gradient(90deg, #241543, #171221 55%, #0d2b33); border-bottom: 2px solid #8b5cf6; }
 /* Perfis e abas na mesma linha; endereço logo abaixo, sem espaço vazio. */
 #profiles-row, #nav-row, #find-row { display: flex; align-items: center; gap: 8px; min-height: 44px; }
@@ -25,7 +25,7 @@ button:disabled { opacity: .35; cursor: default; }
    sem scrollbar visível (nada de abas espremidas ao lado do endereço) */
 #tabs { display: flex; gap: 5px; overflow-x: auto; overflow-y: hidden; flex: 1 1 auto; min-width: 0; scrollbar-width: none; }
 #tabs::-webkit-scrollbar { display: none; }
-.tab { display: flex; align-items: center; gap: 7px; flex: 1 1 180px; min-width: 72px; max-width: 230px; }
+.tab { display: flex; cursor: pointer; background: #2c1e4d; border: 1px solid #57407f; border-radius: 9px; padding: 7px 12px; font-size: 14px; white-space: nowrap; align-items: center; gap: 7px; flex: 1 1 180px; min-width: 72px; max-width: 230px; }
 .tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab .tab-title { flex: 1 1 auto; min-width: 0; text-align: left; }
 #add-tab { flex: none; align-self: center; font-size: 18px; padding: 4px 13px; min-width: 44px; min-height: 44px; }
@@ -33,7 +33,7 @@ button:disabled { opacity: .35; cursor: default; }
 .profile, .tab { min-height: 44px; }
 .tab.active { background: #46307a; border-color: #06b6d4; }
 .tab.dormant { opacity: .75; }
-.tab .close { flex: none; min-width: 24px; min-height: 24px; padding: 0 5px;
+.tab .close { flex: none; background: transparent; border: 0; color: inherit; cursor: pointer; min-width: 24px; min-height: 24px; padding: 0 5px;
   border-radius: 7px; font-size: 17px; line-height: 22px; text-align: center; }
 .tab .close:hover { background: #7f1d2d; color: #fff; }
 #find-row input { flex: 1; height: 34px; border-radius: 17px; border: 1px solid #57407f;
@@ -55,14 +55,17 @@ button:disabled { opacity: .35; cursor: default; }
   background: #100b1d; color: #fff; padding: 0 12px; }
 .check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 /* Painéis Orion: botões menores, mais para cima, só o ícone (44px). */
-#sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: 56px; padding: calc(var(--chrome-h, 102px) + 6px) 6px 8px; box-sizing: border-box;
-  display: flex; flex-direction: column; align-items: center; gap: 6px; background: #1d1333; border-right: 1px solid #57407f; z-index: 5; overflow-y: auto; scrollbar-width: none; }
-.panel-btn, #toolbar button { width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 11px;
-  display: flex; align-items: center; justify-content: center; flex: none; }
-.panel-icon { font-size: 22px; line-height: 1; }
+/* Barra lateral estilo Brave: estreita, ícones pequenos empilhados no topo. */
+#sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: 44px; padding: 8px 5px; box-sizing: border-box;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; background: #1d1333; border-right: 1px solid #57407f; z-index: 5; overflow-y: auto; scrollbar-width: none; }
+.panel-btn, #toolbar button { width: 34px; height: 34px; min-height: 34px; padding: 0; border-radius: 9px;
+  display: flex; align-items: center; justify-content: center; flex: none; background: transparent; border-color: transparent; }
+.panel-btn:hover { background: #3a2866; }
+.panel-icon { display: flex; line-height: 1; }
+.panel-icon svg { width: 21px; height: 21px; }
 .panel-btn.active { background: #46307a; border-color: #f97316; }
 .panel-btn.reserved { opacity: .75; }
-#toolbar { position: fixed; left: 0; bottom: 8px; width: 56px; padding: 0 6px; box-sizing: border-box;
+#toolbar { position: fixed; left: 0; bottom: 8px; width: 44px; padding: 0 6px; box-sizing: border-box;
   display: flex; flex-direction: column; gap: 8px; z-index: 6; }
 #modal { position: fixed; inset: 0; background: rgba(5,2,12,.72); display: grid; place-items: center; z-index: 9; }
 #modal[hidden] { display: none; }
@@ -76,9 +79,15 @@ button:disabled { opacity: .35; cursor: default; }
 #modal-delete { background: #5b1d2a; border-color: #ef4444; }
 #modal-save { background: #f97316; border-color: #f97316; color: #1c0f02; font-weight: 700; }
 
-#main-menu { position: fixed; top: calc(var(--chrome-h, 102px) + 6px); right: 10px; width: 320px; max-width: 94vw; z-index: 20;
+#main-menu { position: fixed; top: calc(var(--chrome-h, 102px) + 6px); right: 10px; width: 560px; max-width: 96vw; z-index: 20;
   background: linear-gradient(160deg, #2c1a52, #171221); border: 1px solid #8b5cf6; border-radius: 14px;
-  padding: 8px; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 18px 50px rgba(0,0,0,.55); }
+  padding: 8px; display: grid; grid-template-columns: 190px 1fr; gap: 8px; box-shadow: 0 18px 50px rgba(0,0,0,.55); }
+.menu-cats { display: flex; flex-direction: column; gap: 2px; border-right: 1px solid #57407f; padding-right: 8px; }
+.menu-cat { display: flex; justify-content: space-between; align-items: center; background: transparent;
+  border: 0; border-radius: 9px; padding: 11px 12px; text-align: left; min-height: 44px; font-weight: 700; }
+.menu-cat:hover, .menu-cat:focus-visible, .menu-cat.active { background: #46307a; }
+.menu-cat small { color: #ffb37a; font-size: 16px; }
+.menu-sub { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 #main-menu[hidden] { display: none; }
 .menubar-btn { flex: none; padding: 6px 12px; font-weight: 600; }
 #main-menu.from-menubar { top: 44px; right: auto; left: 92px; width: 340px; }
@@ -106,7 +115,7 @@ button:disabled { opacity: .35; cursor: default; }
 #group-name { flex: 1; height: 36px; border-radius: 8px; border: 1px solid #57407f; background: #100b1d; color: #fff; padding: 0 10px; }
 #group-save { background: #f97316; border-color: #f97316; color: #1c0f02; font-weight: 700; }
 /* Abas verticais opcionais: trilho à esquerda, ao lado dos painéis */
-body.vertical-tabs #tabs { position: fixed; left: 56px; top: var(--chrome-h, 102px); bottom: 0; width: 220px;
+body.vertical-tabs #tabs { position: fixed; left: 44px; top: var(--chrome-h, 102px); bottom: 0; width: 220px;
   flex-direction: column; overflow-y: auto; overflow-x: hidden; padding: 8px;
   background: linear-gradient(180deg, #1d1333, #171221); border-right: 2px solid #8b5cf6; z-index: 4; }
 body.vertical-tabs .tab, body.vertical-tabs .group-head { max-width: none; width: 100%; justify-content: flex-start; flex: none; min-height: 40px; }
@@ -151,14 +160,14 @@ body.modal-mode #modal-form, body.modal-mode #group-form {
 #store-banner .banner-close, #dup-banner .banner-close { padding: 4px 10px; }
 
 /* Menu Arquivo/Ajuda/☰ em view no topo: nunca atrás da página */
-body.modal-mode #main-menu { display: flex; }
+body.modal-mode #main-menu { display: grid; }
 body.modal-mode #main-menu[hidden] { display: none; }
 body.modal-mode #main-menu { top: 108px; }
 body.modal-mode #main-menu.from-menubar { top: 46px; }
 
 /* Janela baixa: barra lateral rola em vez de cobrir os painéis */
 @media (max-height: 700px) {
-  .panel-btn, #toolbar button { min-height: 44px; }
+  .panel-btn, #toolbar button { min-height: 34px; }
   #toolbar { position: static; width: auto; padding: 0; }
 }
 #main-menu { max-height: calc(100vh - 116px); overflow-y: auto; }
