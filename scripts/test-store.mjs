@@ -500,20 +500,19 @@ check('cabeçalho compacto: perfis+abas na mesma linha, endereço logo abaixo, s
     'abas roláveis sem scrollbar visível');
   assert.ok(/#profiles \{[^}]*max-width: 42%/.test(css), 'perfis não espremem as abas');
   assert.ok(/\.tab \{[^}]*min-width: 72px/.test(css), 'aba encolhe até mínimo legível');
-  assert.ok(css.includes('padding: 6px 10px 6px 66px'), 'cabeçalho compacto');
+  assert.ok(css.includes('padding: 6px 10px 6px 52px'), 'cabeçalho compacto');
   assert.ok(main.includes("cabecalho=' + (headOk"), 'smoke confere o cabeçalho');
   assert.ok(main.includes('mesmaLinha') && main.includes('soMenu') && main.includes('semMarca'),
     'smoke confere mesma linha, só … e sem marca');
   // Painéis Orion: menores, mais para cima, só ícone, sem texto
-  assert.ok(!app.includes('panel-label') && app.includes("el('span', 'panel-icon', p.icon)"),
-    'painel só com ícone, sem letra');
-  assert.ok(css.includes('#sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: 56px'),
-    'lateral estreita');
-  assert.ok(/\.panel-btn, #toolbar button \{ width: 44px; height: 44px; min-height: 44px/.test(css),
-    'botão de painel 44x44 (alvo acessível)');
-  assert.ok(css.includes('padding: calc(var(--chrome-h, 102px) + 6px)'),
-    'painéis mais para cima, logo abaixo do cabeçalho compacto');
-  assert.ok(main.includes('const SIDEBAR_W = 56;'), 'layout usa a lateral estreita');
+  assert.ok(!app.includes('panel-label') && app.includes('PANEL_SVG[p.id]'),
+    'painel só com ícone Orion (SVG da marca), sem letra/emoji');
+  assert.ok(css.includes('#sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: 44px'),
+    'lateral estreita estilo Brave');
+  assert.ok(/\.panel-btn, #toolbar button \{ width: 34px; height: 34px/.test(css),
+    'botão de painel menor (34x34)');
+  assert.ok(css.includes('padding: 8px 5px'), 'ícones empilhados no topo da lateral');
+  assert.ok(main.includes('const SIDEBAR_W = 44;'), 'layout usa a lateral estreita');
 });
 check('menu … no cabeçalho (sem Arquivo/Ajuda), só itens que funcionam', () => {
   const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
@@ -546,11 +545,11 @@ check('menu … no cabeçalho (sem Arquivo/Ajuda), só itens que funcionam', () 
 });
 check('menu … por categorias: cada item na categoria certa, sem duplicar', () => {
   const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
-  const menu = app.slice(app.indexOf("head('Guias e janelas')"), app.indexOf('const first =', app.indexOf("head('Guias e janelas')")));
-  const cats = [...menu.matchAll(/head\('([^']+)'\)/g)].map(m => m[1]);
+  const menu = app.slice(app.indexOf("['Guias e janelas', ["), app.indexOf('const first =', app.indexOf("['Guias e janelas', [")));
+  const cats = [...menu.matchAll(/\['([^']+)', \[/g)].map(m => m[1]);
   assert.deepEqual(cats, ['Guias e janelas', 'Perfil', 'Página', 'Ferramentas', 'Configurações', 'Ajuda'],
     'categorias na ordem');
-  const seg = (a, b) => menu.slice(menu.indexOf("head('" + a + "')"), b ? menu.indexOf("head('" + b + "')") : undefined);
+  const seg = (a, b) => menu.slice(menu.indexOf("['" + a + "', ["), b ? menu.indexOf("['" + b + "', [") : undefined);
   const guias = seg('Guias e janelas', 'Perfil'), perfil = seg('Perfil', 'Página'),
     pagina = seg('Página', 'Ferramentas'), ferr = seg('Ferramentas', 'Configurações'),
     conf = seg('Configurações', 'Ajuda'), ajuda = seg('Ajuda', null);
@@ -698,7 +697,7 @@ check('× em aba fecha aba; × em perfil FECHA perfil; excluir é separado e con
   const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
   const preload = fs.readFileSync(new URL('../src/main/preload.js', import.meta.url), 'utf8');
   const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
-  assert.ok(app.includes("el('span', 'close', '×')"), '× visível em cada aba');
+  assert.ok(app.includes("el('button', 'close', '×')"), '× visível em cada aba');
   assert.ok(app.includes("close.title = 'Fechar aba'"), '× da aba fecha a aba');
   assert.ok(app.includes('window.orion.closeTab(t.id)'), '× da aba chama fechar aba');
   assert.ok(app.includes("el('span', 'profile-close', '×')"), '× visível em cada perfil');
@@ -995,14 +994,33 @@ check('atalho duplicado: MSI/NSIS mesmo escopo+nome e limpeza do antigo', () => 
   const { duplicateDesktopShortcuts } = createRequire(import.meta.url)('../src/main/lib.js');
   const base = { platform: 'win32', userDesktop: 'C:\\Users\\danie\\Desktop',
     publicDesktop: 'C:\\Users\\Public\\Desktop', exists: () => true };
+  const both = ['C:\\Users\\Public\\Desktop\\Orion Navegador.lnk',
+    'C:\\Users\\danie\\Desktop\\Orion Navegador.lnk'];
   assert.deepEqual(duplicateDesktopShortcuts({ ...base,
-    exePath: 'C:\\Program Files\\Orion Navegador\\Orion Navegador.exe' }),
-    ['C:\\Users\\danie\\Desktop\\Orion Navegador.lnk'], 'MSI: some o do usuário');
+    exePath: 'C:\\Program Files\\Orion Navegador\\Orion Navegador.exe' }), both,
+    'os dois saem; app recria um só');
   assert.deepEqual(duplicateDesktopShortcuts({ ...base,
-    exePath: 'C:\\Users\\danie\\AppData\\Local\\Programs\\orion\\Orion Navegador.exe' }),
-    ['C:\\Users\\Public\\Desktop\\Orion Navegador.lnk'], 'NSIS: some o público');
+    exePath: 'C:\\Users\\danie\\AppData\\Local\\Programs\\orion\\Orion Navegador.exe' }), both,
+    'idem NSIS');
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  assert.ok(main.includes('shell.writeShortcutLink'), 'app recria atalho único p/ o exe atual');
+  assert.ok(nsh.includes('EnumRegKey') && nsh.includes('msiexec /x'),
+    'NSIS desinstala registro MSI antigo');
   assert.deepEqual(duplicateDesktopShortcuts({ ...base, exePath: 'C:\\Program Files\\x.exe',
     exists: f => f.includes('Public') }), [], 'um só atalho: não mexe');
   assert.deepEqual(duplicateDesktopShortcuts({ ...base, platform: 'linux',
     exePath: '/usr/bin/orion' }), [], 'Linux: nada');
+});
+
+check('refino 0.3.9: submenu, × da aba, lateral Brave', () => {
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
+  assert.ok(app.includes("el('div', 'menu-cats')") && app.includes("el('div', 'menu-sub')")
+    && app.includes('b.onmouseenter = () => showCat(i)'), 'categorias com submenu ao lado');
+  assert.ok(css.includes('grid-template-columns: 190px 1fr'), 'submenu ao lado da categoria');
+  assert.ok(app.includes("const b = el('div', 'tab'"), 'aba não é button arrastável');
+  assert.ok(app.includes("const close = el('button', 'close', '×')")
+    && app.includes('close.onmousedown'), '× da aba é botão de verdade e fecha');
+  for (const id of ['merlin', 'pdf', 'curriculos'])
+    assert.ok(app.includes(id + ': \'<svg'), 'ícone Orion: ' + id);
 });
