@@ -64,7 +64,7 @@ console.log(`\n${n} testes passaram`);
 
 // --- Fase 1 ---
 import zlib from 'node:zlib';
-const { isTrackerUrl, parseExtensionId, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions } =
+const { isTrackerUrl, parseExtensionId, detectStoreExtension, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions } =
   createRequire(import.meta.url)('../src/main/lib.js');
 const { decideAutoUpdate, pickAsset, assetSha256, buildInstallScript } =
   createRequire(import.meta.url)('../src/main/updater.js');
@@ -102,6 +102,18 @@ check('parseExtensionId: URL da loja, ID puro e lixo', () => {
   assert.equal(parseExtensionId('https://chromewebstore.google.com/detail/ublock-origin/' + id), id);
   assert.equal(parseExtensionId(id), id);
   assert.equal(parseExtensionId('qualquer coisa'), null);
+});
+check('detectStoreExtension: página da loja (nova e antiga) e o resto não', () => {
+  const id = 'cjpalhdlnbpafiamejdnhcphjbkeiagm';
+  assert.deepEqual(detectStoreExtension('https://chromewebstore.google.com/detail/ublock-origin/' + id), { id, slug: 'ublock-origin' });
+  assert.deepEqual(detectStoreExtension('https://chromewebstore.google.com/detail/ublock-origin/' + id + '?hl=pt-BR'), { id, slug: 'ublock-origin' });
+  assert.deepEqual(detectStoreExtension('https://chrome.google.com/webstore/detail/ublock-origin/' + id), { id, slug: 'ublock-origin' });
+  assert.equal(detectStoreExtension(WEBSTORE_URL), null);
+  assert.equal(detectStoreExtension('https://chromewebstore.google.com/category/extensions'), null);
+  assert.equal(detectStoreExtension('https://example.com/detail/ublock-origin/' + id), null);
+  assert.equal(detectStoreExtension('https://chromewebstore.google.com/detail/ublock-origin/xyz'), null);
+  assert.equal(detectStoreExtension('não é url'), null);
+  assert.equal(WEBSTORE_URL, 'https://chromewebstore.google.com/');
 });
 check('extractZip: extrai deflate e rejeita fuga de caminho', () => {
   const makeZip = (name, data) => {
@@ -335,3 +347,42 @@ check('migração v3: abas ganham profileId e ordem global', () => {
 });
 fs.rmSync(dir4, { recursive: true, force: true });
 console.log(`\nTotal com aba-perfil: ${n} testes passaram`);
+
+// --- Layout barra lateral: painel/gaveta ao lado, barra superior intacta ---
+const { computeLayout } = createRequire(import.meta.url)('../src/main/lib.js');
+check('layout: sem painel/gaveta, página ocupa área visível abaixo da barra', () => {
+  const b = computeLayout({ width: 1280, height: 820, chromeH: 104, contentLeft: 76 });
+  assert.deepEqual(b.tab, { x: 76, y: 104, width: 1204, height: 716 });
+  assert.equal(b.panel, null); assert.equal(b.drawer, null);
+});
+check('layout: painel à direita e gaveta à esquerda não mudam chromeH', () => {
+  const base = { width: 1280, height: 820, chromeH: 104, contentLeft: 76 };
+  const p = computeLayout({ ...base, panelOpen: true });
+  assert.equal(p.tab.y, 104); assert.equal(p.panel.y, 104);
+  assert.equal(p.panel.x + p.panel.width, 1280);
+  assert.equal(p.tab.width, 1204 - 420);
+  const d = computeLayout({ ...base, drawerOpen: true });
+  assert.equal(d.drawer.x, 76); assert.equal(d.tab.x, 76 + 380);
+  assert.equal(d.tab.y, 104);
+  const both = computeLayout({ ...base, panelOpen: true, drawerOpen: true });
+  assert.equal(both.tab.x, 456); assert.equal(both.tab.width, 404);
+  // fechar volta exatamente ao original (nova aba recentraliza na área visível)
+  assert.deepEqual(computeLayout(base).tab, { x: 76, y: 104, width: 1204, height: 716 });
+});
+check('layout: janela estreita encolhe painel/gaveta antes da página', () => {
+  const b = computeLayout({ width: 760, height: 600, chromeH: 104, contentLeft: 76, panelOpen: true, drawerOpen: true });
+  assert.ok(b.tab.width >= 200, 'página mínima: ' + b.tab.width);
+  assert.equal(b.drawer.x + b.drawer.width, b.tab.x);
+  assert.equal(b.tab.x + b.tab.width, b.panel.x);
+});
+check('interface: find oculto de verdade, gaveta fora do cabeçalho, nova aba centrada', () => {
+  const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
+  const nt = fs.readFileSync(new URL('../src/renderer/newtab.html', import.meta.url), 'utf8');
+  assert.ok(css.includes('#find-row[hidden]'));
+  assert.ok(css.includes('body.drawer-mode'));
+  assert.ok(html.indexOf('id="drawer"') > html.indexOf('</header>'));
+  assert.ok(nt.includes('text-align: center'));
+  assert.ok(nt.includes('margin: 34px auto 0'));
+});
+console.log(`\nTotal com layout da barra lateral: ${n} testes passaram`);
