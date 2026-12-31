@@ -97,6 +97,7 @@ class MainActivity : Activity() {
         refreshAll()
         avatarHandler.postDelayed(avatarRunnable, 5000)
         if (!multiProfile) showFallbackWarning()
+        if (store.settings.warpOnStart) openWarp(silent = true)
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -205,6 +206,58 @@ class MainActivity : Activity() {
         root.addView(bottom, LinearLayout.LayoutParams(-1, dp(56)))
         setContentView(root)
     }
+    private fun isolationBlockedHtml(tab: TabState): String {
+        val profile = store.profiles.firstOrNull { it.id == tab.profileId }?.name ?: "outro perfil"
+        return "<html><head><meta name=viewport content='width=device-width,initial-scale=1'>" +
+            "<style>body{background:#17102B;color:#fff;font-family:sans-serif;padding:24px 18px}" +
+            "h1{color:#FF8A00;font-size:22px}p{color:#C4B5FD;line-height:1.5}</style></head><body>" +
+            "<h1>Perfil não isolado neste aparelho</h1>" +
+            "<p>Para não misturar o login de <b>" + profile + "</b> com o de outro perfil, " +
+            "o Orion não carregou esta aba. Atualize o Android System WebView na Play Store " +
+            "e reabra o Orion; com multi-profile ativo, cada aba usa só a conta do seu perfil.</p>" +
+            "</body></html>"
+    }
+    /** Cloudflare WARP é VPN do sistema: o Orion abre o app oficial (não
+     *  embute o WARP). Sem o app, oferece a página oficial. */
+    private fun openWarp(silent: Boolean = false) {
+        val pkg = "com.cloudflare.onedotonedotonedotone"
+        val launch = packageManager.getLaunchIntentForPackage(pkg)
+        if (launch != null) {
+            try { startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (!silent) toast("Abrindo o Cloudflare WARP — ligue a chave lá e volte ao Orion.")
+                return } catch (_: Exception) {}
+        }
+        if (silent) return
+        AlertDialog.Builder(this).setTitle("Cloudflare WARP")
+            .setMessage("O WARP é uma VPN do sistema, então ele roda no app oficial da " +
+                "Cloudflare — o Orion abre esse app para você, sem embutir nada. " +
+                "Instale o 1.1.1.1 (WARP) e ligue a chave lá.")
+            .setPositiveButton("Instalar o WARP") { _, _ ->
+                try { startActivity(Intent(Intent.ACTION_VIEW,
+                    Uri.parse("market://details?id=$pkg"))) }
+                catch (_: Exception) { openInNewTab("https://one.one.one.one/") } }
+            .setNegativeButton("Cancelar", null).show()
+    }
+    private fun showOrionMusic() {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(8))
+            gravity = Gravity.CENTER_HORIZONTAL }
+        layout.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_orion_music)
+            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)) })
+        layout.addView(TextView(this).apply {
+            text = "Orion Music"; textSize = 20f; setTextColor(fgColor)
+            gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(6))
+            includeFontPadding = false })
+        layout.addView(TextView(this).apply {
+            text = "Painel do Orion Music reservado no Android, com a identidade " +
+                "Orion. O player ainda não tem código nesta versão — nada é " +
+                "prometido antes de existir."
+            textSize = 14f; setTextColor(muted); gravity = Gravity.CENTER
+            includeFontPadding = false })
+        AlertDialog.Builder(this).setView(layout)
+            .setNegativeButton("Fechar", null).show()
+    }
     private fun goHome() {
         val tab = activeTab() ?: return
         tab.url = Store.HOME; tab.title = "Nova aba"
@@ -232,15 +285,30 @@ class MainActivity : Activity() {
         ?: store.tabsOf(activeProfile().id).firstOrNull()
     private fun currentWeb() = activeTab()?.let { webViews[it.id] }
 
+    private var isolationWarned = false
+    /** Nome do perfil no ProfileStore. Mantido igual ao das versões anteriores
+     *  para não perder os logins já guardados de cada perfil. */
+    private fun webViewProfileName(tab: TabState): String =
+        if (tab.isPrivate) "privado-" + tab.id else "perfil-" + tab.profileId
     private fun makeWebView(tab: TabState): WebView {
         val wv = WebView(this)
+        var isolated = false
         if (multiProfile) {
             try {
-                // privada: perfil efêmero próprio, apagado ao fechar a aba
-                val profileName = if (tab.isPrivate) "privado-" + tab.id else "perfil-" + tab.profileId
+                // privada: perfil efêmero próprio, apagado ao fechar a aba.
+                // setProfile ANTES de qualquer uso/load e conferido depois:
+                // se não aplicar, a aba NÃO carrega no perfil padrão
+                // compartilhado (era assim que a 2ª aba herdava o login).
+                val profileName = webViewProfileName(tab)
                 ProfileStore.getInstance().getOrCreateProfile(profileName)
                 WebViewCompat.setProfile(wv, profileName)
-            } catch (_: Throwable) { multiProfile = false }
+                isolated = WebViewCompat.getProfile(wv).name == profileName
+            } catch (_: Throwable) { isolated = false }
+            if (!isolated) {
+                multiProfile = false
+                if (!isolationWarned) { isolationWarned = true
+                    wv.post { showFallbackWarning() } }
+            }
         }
         wv.settings.apply {
             javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true
@@ -258,6 +326,7 @@ class MainActivity : Activity() {
                         "orion://adicionar-atalho" -> addShortcutDialog(tab.profileId)
                         "orion://personalizar" -> customizeHomeDialog(tab.profileId)
                         "orion://configuracoes" -> showSettings()
+                        "orion://music" -> showOrionMusic()
                     } }
                     return true
                 }
@@ -277,7 +346,8 @@ class MainActivity : Activity() {
                     tab.isPrivate -> view.title?.takeIf { it.isNotBlank() } ?: "Aba privada"
                     else -> view.title?.takeIf { it.isNotBlank() } ?: url
                 }
-                if (!Store.isMuseUrl(url)) tab.icon = null // saiu do Muse: avatar não vale
+                if (!Store.isMuseUrl(url)) { tab.icon = null; tab.assistantName = null }
+                else Store.assistantNameFromTitle(view.title, url)?.let { tab.assistantName = it }
                 if (!tab.isPrivate) store.addHistory(tab.profileId, tab.title, url)
                 save(); refreshTabs()
                 if (tab.id == store.activeTabId) address.setText(if (url == Store.HOME) "" else url)
@@ -308,8 +378,15 @@ class MainActivity : Activity() {
             }
         }
         wv.setDownloadListener { url, _, contentDisposition, mime, _ -> download(url, contentDisposition, mime) }
-        if (tab.url == Store.HOME) wv.loadDataWithBaseURL(null, homeHtml(tab), "text/html", "UTF-8", null)
-        else wv.loadUrl(tab.url)
+        when {
+            // Sem isolamento confirmado e aba de outro perfil/privada: não
+            // carregar no login compartilhado. Mostra aviso local em vez disso.
+            !isolated && (tab.isPrivate || store.profiles.size > 1) ->
+                wv.loadDataWithBaseURL(null, isolationBlockedHtml(tab), "text/html", "UTF-8", null)
+            tab.url == Store.HOME ->
+                wv.loadDataWithBaseURL(null, homeHtml(tab), "text/html", "UTF-8", null)
+            else -> wv.loadUrl(tab.url)
+        }
         return wv
     }
 
@@ -370,10 +447,21 @@ class MainActivity : Activity() {
         val name = esc(store.profiles.firstOrNull { it.id == profileId }?.name ?: "Orion")
         val tileColors = listOf("#7C3AED", "#FF8A00", "#0891B2", "#DB2777", "#16A34A", "#2563EB")
         fun tiles(list: List<Link>) = list.joinToString("") { link ->
-            val initial = esc(link.title.trim().take(1).uppercase().ifBlank { "O" })
-            val color = tileColors[(link.title.hashCode() and Int.MAX_VALUE) % tileColors.size]
-            "<a class=tile href=\"" + esc(link.url) + "\"><span class=avatar style=\"background:" +
-                color + "\">" + initial + "</span><span class=tlabel>" + esc(link.title) + "</span></a>"
+            if (link.url == Store.MUSIC_URL) {
+                // Orion Music: identidade própria (nota em órbita, roxo/laranja)
+                "<a class=tile href=\"" + esc(link.url) + "\"><span class=avatar music>" +
+                "<svg width='30' height='30' viewBox='0 0 48 48'><ellipse cx='24' cy='24' rx='20' ry='9' " +
+                "fill='none' stroke='#22D3EE' stroke-width='2.5' transform='rotate(-18 24 24)'/>" +
+                "<path d='M30 8v20' stroke='#FF8A00' stroke-width='4' stroke-linecap='round'/>" +
+                "<path d='M30 8c4 1 7 3 8 7-3-2-5-3-8-3z' fill='#FF8A00'/>" +
+                "<ellipse cx='24' cy='31' rx='6' ry='4.6' fill='#fff' transform='rotate(-18 24 31)'/></svg>" +
+                "</span><span class=tlabel>" + esc(link.title) + "</span></a>"
+            } else {
+                val initial = esc(link.title.trim().take(1).uppercase().ifBlank { "O" })
+                val color = tileColors[(link.title.hashCode() and Int.MAX_VALUE) % tileColors.size]
+                "<a class=tile href=\"" + esc(link.url) + "\"><span class=avatar style=\"background:" +
+                    color + "\">" + initial + "</span><span class=tlabel>" + esc(link.title) + "</span></a>"
+            }
         }
         fun rows(list: List<Link>) = if (list.isEmpty()) "<p class=muted>Nada aqui ainda.</p>"
             else list.joinToString("") {
@@ -408,6 +496,7 @@ class MainActivity : Activity() {
         .tile{display:flex;flex-direction:column;align-items:center;gap:6px;text-decoration:none;color:$fgCss}
         .avatar{width:52px;height:52px;border-radius:16px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:22px;font-weight:bold}
         .avatar.add{background:$cardCss;color:#FF8A00;border:2px dashed #7C3AED}
+        .avatar.music{background:linear-gradient(135deg,#3B1470,#7C3AED)}
         .tlabel{font-size:12px;max-width:76px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         .actions{display:flex;gap:10px;margin-top:18px}
         .chip{background:$cardCss;color:$fgCss;border-radius:999px;padding:10px 16px;text-decoration:none;font-size:14px}
@@ -545,11 +634,7 @@ class MainActivity : Activity() {
             }
             chip.addView(iconView)
             chip.addView(TextView(this).apply {
-                text = when {
-                    t.isPrivate && (t.title.isBlank() || t.title == "Nova aba") -> "Aba privada"
-                    t.title.isBlank() || t.title == "about:blank" -> "Nova aba"
-                    else -> t.title
-                }
+                text = Store.tabDisplayTitle(t)
                 textSize = 13f; setTextColor(fgColor); setSingleLine()
                 ellipsize = TextUtils.TruncateAt.END; includeFontPadding = false
                 gravity = Gravity.CENTER_VERTICAL
@@ -661,7 +746,33 @@ class MainActivity : Activity() {
     }
     private fun navigate(input: String) {
         val tab = activeTab() ?: return
-        val url = Store.normalizeUrl(input, store.settings.searchEngine); tab.url = url
+        val url = Store.normalizeUrl(input, store.settings.searchEngine)
+        // Muse de novo no MESMO perfil herdaria o login da outra aba (relato
+        // do Daniel): oferece perfil novo, que é o isolamento de verdade.
+        if (Store.isMuseUrl(url) && !tab.isPrivate &&
+            store.tabs.any { it.id != tab.id && it.profileId == tab.profileId &&
+                Store.isMuseUrl(it.url) }) {
+            AlertDialog.Builder(this).setTitle("Outra conta Muse?")
+                .setMessage("Já há uma aba Muse neste perfil (" +
+                    (store.profiles.firstOrNull { it.id == tab.profileId }?.name ?: "") +
+                    "); abrir aqui usa o mesmo login. Para outra conta (outra IA), " +
+                    "abra em um perfil novo, isolado.")
+                .setPositiveButton("Perfil novo") { _, _ -> newClaudeProfileTab(url) }
+                .setNeutralButton("Mesmo login") { _, _ -> navigateNow(tab, url) }
+                .setNegativeButton("Cancelar", null).show()
+            return
+        }
+        navigateNow(tab, url)
+    }
+    private fun newClaudeProfileTab(url: String = "https://muse.ai") {
+        val p = store.createProfile("Muse ${store.profiles.size + 1}",
+            colors[store.profiles.size % colors.size])
+        val t = store.newTab(p.id, url); store.activeProfileId = p.id; store.activeTabId = t.id
+        refreshAll()
+        if (!multiProfile) showFallbackWarning()
+    }
+    private fun navigateNow(tab: TabState, url: String) {
+        tab.url = url
         val wv = currentWeb() ?: return
         if (url == Store.HOME) wv.loadDataWithBaseURL(null, homeHtml(tab), "text/html", "UTF-8", null) else wv.loadUrl(url)
         save()
@@ -881,7 +992,7 @@ class MainActivity : Activity() {
                     setMargins(0, 0, dp(14), 0) }
             })
             row.addView(TextView(this).apply {
-                text = (t.title.ifBlank { "Nova aba" }) + "\n" +
+                text = Store.tabDisplayTitle(t) + "\n" +
                     (if (t.isPrivate) "Aba privada" else profile?.name ?: "")
                 textSize = 15f; setTextColor(fgColor); includeFontPadding = false
                 maxLines = 2; ellipsize = TextUtils.TruncateAt.END
@@ -1073,6 +1184,9 @@ class MainActivity : Activity() {
             layout.addView(menuRow(icon, label) { action(); dialog.dismiss() })
         }
         row(R.drawable.ic_plus, "Nova aba") { store.newTab(profile.id); refreshAll() }
+        row(R.drawable.ic_profiles, "Nova conta Muse (perfil novo)") { newClaudeProfileTab() }
+        row(R.drawable.ic_orion_music, "Orion Music") { showOrionMusic() }
+        row(R.drawable.ic_warp, "Cloudflare WARP") { openWarp() }
         row(R.drawable.ic_private, "Nova aba privada") { newPrivateTab() }
         row(R.drawable.ic_profiles, "Perfis e serviços Orion") { showPanels() }
         row(R.drawable.ic_stack, "Pilha de abas") { showTabStacks() }
@@ -1112,9 +1226,9 @@ class MainActivity : Activity() {
     }
     // Serviços Orion com o ícone correto de cada produto (mesma identidade do desktop).
     private fun showServices() {
-        val names = arrayOf("Merlin Driver", "Orion PDF Edit", "Criador de Currículos")
-        val icons = intArrayOf(R.drawable.ic_merlin, R.drawable.ic_orion_pdf,
-            R.drawable.ic_orion_curriculos)
+        val names = arrayOf("Orion Music", "Merlin Driver", "Orion PDF Edit", "Criador de Currículos")
+        val icons = intArrayOf(R.drawable.ic_orion_music, R.drawable.ic_merlin,
+            R.drawable.ic_orion_pdf, R.drawable.ic_orion_curriculos)
         val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, names) {
             override fun getView(pos: Int, convert: View?, parent: ViewGroup): View {
                 val v = super.getView(pos, convert, parent) as TextView
@@ -1130,10 +1244,11 @@ class MainActivity : Activity() {
         }
         AlertDialog.Builder(this).setTitle("Serviços Orion").setAdapter(adapter) { _, i ->
             when (i) {
-                0 -> { openInNewTab("http://127.0.0.1:8973/")
+                0 -> showOrionMusic()
+                1 -> { openInNewTab("http://127.0.0.1:8973/")
                     toast("Merlin Driver: painel local — o app precisa estar aberto no PC/rede.") }
-                1 -> toast("Orion PDF Edit: painel reservado, ainda sem código no Android.")
-                2 -> toast("Criador de Currículos: painel reservado, ainda sem código no Android.")
+                2 -> toast("Orion PDF Edit: painel reservado, ainda sem código no Android.")
+                3 -> toast("Criador de Currículos: painel reservado, ainda sem código no Android.")
             }
         }.show()
     }
@@ -1301,6 +1416,11 @@ class MainActivity : Activity() {
         layout.addView(head("Início e sistema"))
         layout.addView(toggle("Abrir em nova guia (sessão anterior preservada)",
             { st.startupNewTab }, { st.startupNewTab = it }))
+        layout.addView(toggle("Abrir o Cloudflare WARP ao iniciar o Orion",
+            { st.warpOnStart }, { st.warpOnStart = it }))
+        layout.addView(note("O WARP é VPN do sistema e roda no app oficial da Cloudflare; " +
+            "o Orion só abre esse app."))
+        layout.addView(btn("Abrir o Cloudflare WARP agora") { openWarp() })
         layout.addView(btn("Pausar abas inativas agora") { pauseInactiveTabs() })
         layout.addView(btn("Verificar atualização") { checkUpdate() })
         layout.addView(head("Extensões"))
@@ -1337,8 +1457,8 @@ class MainActivity : Activity() {
         } catch (e: Exception) { toast("Não foi possível baixar: ${e.message}") }
     }
     private fun versionName(): String = try {
-        packageManager.getPackageInfo(packageName, 0).versionName ?: "0.3.12"
-    } catch (_: Exception) { "0.3.12" }
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "0.3.13"
+    } catch (_: Exception) { "0.3.13" }
     private fun checkUpdate() {
         toast("Verificando atualização…")
         thread {

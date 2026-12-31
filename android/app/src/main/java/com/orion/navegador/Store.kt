@@ -10,7 +10,8 @@ data class Profile(val id: String, var name: String, var color: Int)
 // cada uma no ProfileStore (login isolado) do seu perfil.
 data class TabState(val id: String, var profileId: String, var url: String, var title: String = "",
                     var groupId: String? = null, var favicon: String? = null, var icon: String? = null,
-                    var isPrivate: Boolean = false) // privada: sessão efêmera, não persiste nem entra no histórico
+                    var isPrivate: Boolean = false, // privada: sessão efêmera, não persiste nem entra no histórico
+                    var assistantName: String? = null) // nome da IA na aba Muse (Mirajane, Freya…)
 data class ClosedTab(val profileId: String, val title: String, val url: String,
                      val at: Long = System.currentTimeMillis())
 data class Note(val text: String, val at: Long = System.currentTimeMillis())
@@ -33,7 +34,8 @@ data class Settings(
     var showRecents: Boolean = true,
     var showShortcuts: Boolean = true,     // grade de atalhos na página inicial
     var pinExtensions: Boolean = true,     // botão de extensões fixo na barra de endereço
-    var startupNewTab: Boolean = false     // abrir em nova guia (sessão preservada)
+    var startupNewTab: Boolean = false,    // abrir em nova guia (sessão preservada)
+    var warpOnStart: Boolean = false       // abrir o app Cloudflare WARP ao iniciar o Orion
 )
 
 /** Lógica pura do Orion (testável sem Android). Perfis sem limite. */
@@ -54,7 +56,12 @@ class Store {
     /** Cor sem canal alfa (0x7C3AED) vira opaca; sem isso o fundo fica transparente. */
     fun opaque(color: Int): Int =
         if (color in 0..0xFFFFFF) color or -16777216 else color
+    // Atalhos padrão removidos a pedido do Daniel (0.3.13): só o Orion Music,
+    // serviço da casa. Os demais o usuário adiciona se quiser.
     fun defaultShortcuts(): MutableList<Link> = mutableListOf(
+        Link("Orion Music", MUSIC_URL))
+    /** Atalhos padrão antigos (até 0.3.12), removidos na migração. */
+    fun legacyDefaultShortcuts(): List<Link> = listOf(
         Link("Muse", "https://muse.ai"), Link("Google", "https://www.google.com"),
         Link("YouTube", "https://www.youtube.com"), Link("GitHub", "https://github.com"),
         Link("WhatsApp", "https://web.whatsapp.com"), Link("Wikipedia", "https://pt.wikipedia.org"))
@@ -147,7 +154,7 @@ class Store {
         if (profiles.none { it.id == profileId }) return null
         if (t.profileId == profileId) return t
         val oldGroup = t.groupId
-        t.profileId = profileId; t.groupId = null; t.icon = null
+        t.profileId = profileId; t.groupId = null; t.icon = null; t.assistantName = null
         if (oldGroup != null && tabs.none { it.groupId == oldGroup }) groups.removeAll { it.id == oldGroup }
         activeProfileId = profileId; activeTabId = t.id
         return t
@@ -262,7 +269,7 @@ class Store {
     fun addShortcut(profileId: String, title: String, url: String): Boolean {
         val clean = normalizeUrl(url)
         if (!clean.startsWith("http")) return false
-        val list = shortcuts.getOrPut(profileId) { defaultShortcuts() }
+        val list = shortcuts.getOrPut(profileId) { mutableListOf() }
         if (list.none { it.url == clean }) list.add(Link(title.ifBlank { clean }, clean))
         return true
     }
@@ -284,7 +291,7 @@ class Store {
         val o = JSONObject()
         o.put("profiles", JSONArray().apply { profiles.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color)) } })
         // aba privada não persiste: nem id, nem url, nem título vão para o disco
-        o.put("tabs", JSONArray().apply { tabs.filter { !it.isPrivate }.forEach { put(JSONObject().put("id", it.id).put("p", it.profileId).put("url", it.url).put("title", it.title).put("g", it.groupId ?: "").put("fav", it.favicon ?: "").put("icon", it.icon ?: "")) } })
+        o.put("tabs", JSONArray().apply { tabs.filter { !it.isPrivate }.forEach { put(JSONObject().put("id", it.id).put("p", it.profileId).put("url", it.url).put("title", it.title).put("g", it.groupId ?: "").put("fav", it.favicon ?: "").put("icon", it.icon ?: "").put("ai", it.assistantName ?: "")) } })
         o.put("closed", JSONArray().apply { closedTabs.forEach { put(JSONObject().put("p", it.profileId).put("t", it.title).put("u", it.url).put("at", it.at)) } })
         o.put("groups", JSONArray().apply { groups.forEach { put(JSONObject().put("id", it.id).put("p", it.profileId).put("name", it.name).put("color", it.color).put("collapsed", it.collapsed)) } })
         o.put("activeProfile", activeProfileId)
@@ -308,11 +315,12 @@ class Store {
             .put("showRecents", settings.showRecents)
             .put("showShortcuts", settings.showShortcuts)
             .put("pinExtensions", settings.pinExtensions)
-            .put("startupNewTab", settings.startupNewTab))
+            .put("startupNewTab", settings.startupNewTab).put("warpOnStart", settings.warpOnStart))
         return o.toString()
     }
     companion object {
         const val HOME = "about:orion"
+        const val MUSIC_URL = "orion://music"
         fun fromJson(s: String?): Store {
             val st = Store()
             try {
@@ -325,7 +333,8 @@ class Store {
                 for (i in 0 until ts.length()) { val t = ts.getJSONObject(i)
                     st.tabs.add(TabState(t.getString("id"), t.getString("p"), t.optString("url", HOME), t.optString("title", ""),
                         t.optString("g").ifBlank { null },
-                        sanitizeIconUrl(t.optString("fav")), sanitizeIconUrl(t.optString("icon")))) }
+                        sanitizeIconUrl(t.optString("fav")), sanitizeIconUrl(t.optString("icon")),
+                        assistantName = t.optString("ai").trim().take(40).ifBlank { null })) }
                 val gs = o.optJSONArray("groups") ?: JSONArray()
                 for (i in 0 until gs.length()) { val g = gs.getJSONObject(i)
                     st.groups.add(TabGroup(g.getString("id"), g.getString("p"), g.optString("name", "Grupo"),
@@ -351,6 +360,11 @@ class Store {
                 links("shortcuts", st.shortcuts); links("reading", st.readingList)
                 st.profiles.forEach { p ->
                     if (st.shortcuts[p.id] == null) st.shortcuts[p.id] = st.defaultShortcuts()
+                    // 0.3.13: tira os atalhos padrão antigos e garante o Orion Music
+                    val legacy = st.legacyDefaultShortcuts().map { it.title to it.url }.toSet()
+                    st.shortcuts[p.id]?.removeAll { (it.title to it.url) in legacy }
+                    if (st.shortcuts[p.id]?.none { it.url == MUSIC_URL } == true)
+                        st.shortcuts[p.id]?.add(0, Link("Orion Music", MUSIC_URL))
                     if (st.readingList[p.id] == null) st.readingList[p.id] = mutableListOf()
                     if (st.notes[p.id] == null) st.notes[p.id] = mutableListOf()
                 }
@@ -380,7 +394,8 @@ class Store {
                         showRecents = c.optBoolean("showRecents", d.showRecents),
                         showShortcuts = c.optBoolean("showShortcuts", d.showShortcuts),
                         pinExtensions = c.optBoolean("pinExtensions", d.pinExtensions),
-                        startupNewTab = c.optBoolean("startupNewTab", d.startupNewTab))
+                        startupNewTab = c.optBoolean("startupNewTab", d.startupNewTab),
+                        warpOnStart = c.optBoolean("warpOnStart", d.warpOnStart))
                 }
             } catch (_: Exception) { /* estado corrompido: começa limpo, sem quebrar */ }
             return st
@@ -396,6 +411,29 @@ class Store {
         fun isMuseUrl(url: String?): Boolean {
             val host = try { java.net.URI(url ?: "").host?.lowercase() } catch (_: Exception) { null } ?: return false
             return host == "muse.ai" || host.endsWith(".muse.ai")
+        }
+        /** Nome da IA a partir do título da página do Muse
+         *  ("Conversa — Mirajane" -> "Mirajane"). Null se não der para saber. */
+        fun assistantNameFromTitle(title: String?, pageUrl: String?): String? {
+            if (!isMuseUrl(pageUrl)) return null
+            val t = title?.trim().orEmpty()
+            if (t.isEmpty()) return null
+            val parts = t.split(" — ", " – ", " | ", " - ").map { it.trim() }.filter { it.isNotEmpty() }
+            val candidate = when {
+                parts.size >= 2 -> parts.last()
+                else -> return null
+            }
+            val clean = candidate.replace(Regex("(?i)^muse\s*"), "").trim().take(40)
+            if (clean.isEmpty() || clean.equals("Muse", true) ||
+                clean.equals("Conversa", true) || clean.length > 40) return null
+            return clean
+        }
+        /** Título exibido na aba: no Muse, o nome da IA identifica a conta. */
+        fun tabDisplayTitle(t: TabState): String = when {
+            isMuseUrl(t.url) && !t.assistantName.isNullOrBlank() -> t.assistantName!!
+            t.isPrivate && (t.title.isBlank() || t.title == "Nova aba") -> "Aba privada"
+            t.title.isBlank() || t.title == "about:blank" -> "Nova aba"
+            else -> t.title
         }
         /** Melhor avatar entre candidatos do DOM; null = fica o favicon. */
         fun chooseAvatarCandidate(candidates: List<AvatarCandidate>, pageUrl: String?): String? {
