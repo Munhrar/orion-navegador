@@ -47,6 +47,11 @@ class MainActivity : Activity() {
     private lateinit var forwardBtn: ImageButton
     private lateinit var tabCount: TextView
     private val webViews = mutableMapOf<String, WebView>()
+    /** Bloqueios do escudo por aba (página atual). Intercept roda fora da
+     *  thread principal: mapa concorrente. */
+    private val blockedCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** Hosts que já falharam em HTTPS e voltaram para http nesta sessão. */
+    private val httpsFallbackHosts = mutableSetOf<String>()
     private val iconBitmaps = mutableMapOf<String, Bitmap>() // url -> bitmap (avatar/favicon)
     private val avatarHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val avatarRunnable = object : Runnable {
@@ -314,6 +319,8 @@ class MainActivity : Activity() {
             javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true
             loadWithOverviewMode = true; useWideViewPort = true; builtInZoomControls = true; displayZoomControls = false
             mediaPlaybackRequiresUserGesture = true
+            setGeolocationEnabled(store.settings.permissionsAsk)
+            allowFileAccess = false; allowContentAccess = false
             textZoom = store.settings.fontScale
             if (Build.VERSION.SDK_INT >= 21) mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
@@ -330,14 +337,48 @@ class MainActivity : Activity() {
                     } }
                     return true
                 }
-                if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("about:")) return false
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    if (req.isForMainFrame) {
+                        var prepared = Store.prepareUrl(url, store.settings)
+                        if (Store.hostOf(prepared) in httpsFallbackHosts &&
+                            prepared.startsWith("https://"))
+                            prepared = "http://" + prepared.removePrefix("https://")
+                        if (prepared != url) {
+                            view.loadUrl(prepared, Store.privacyHeaders(store.settings))
+                            return true
+                        }
+                    }
+                    return false
+                }
+                if (url.startsWith("about:")) return false
                 return try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))); true } catch (_: Exception) { true }
             }
             override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
-                if (store.settings.blockTrackers && !req.isForMainFrame &&
-                    Store.isTrackerHost(req.url.host))
+                // Bloqueia antes de carregar (anúncio/rastreador de terceiro),
+                // respeitando a exceção do site e contando para o escudo.
+                if (!req.isForMainFrame && Store.shouldBlock(req.url.host,
+                        Store.hostOf(tab.url), store.settings.blockTrackers,
+                        store.isShieldOffFor(Store.hostOf(tab.url)))) {
+                    blockedCounts.compute(tab.id) { _, v -> (v ?: 0) + 1 }
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                }
                 return null
+            }
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                blockedCounts[tab.id] = 0 // contador é da página atual
+            }
+            override fun onReceivedError(view: WebView, req: WebResourceRequest,
+                                         error: WebResourceError) {
+                // HTTPS forçado falhou de verdade: volta para http uma vez
+                // (site sem certificado não pode ficar inacessível).
+                val url = req.url.toString()
+                if (req.isForMainFrame && url.startsWith("https://") &&
+                    store.settings.upgradeHttps && !Store.isLocalHost(req.url.host)) {
+                    val host = req.url.host ?: return
+                    if (httpsFallbackHosts.add(host))
+                        view.loadUrl("http://" + url.removePrefix("https://"),
+                            Store.privacyHeaders(store.settings))
+                }
             }
             override fun onPageFinished(view: WebView, url: String) {
                 tab.url = url
@@ -352,6 +393,13 @@ class MainActivity : Activity() {
                 save(); refreshTabs()
                 if (tab.id == store.activeTabId) address.setText(if (url == Store.HOME) "" else url)
                 if (!tab.isPrivate) { collectFavicon(tab); probeAvatar(tab) }
+                if (url.startsWith("http")) {
+                    if (store.settings.antiFingerprint || store.settings.globalPrivacyControl)
+                        view.evaluateJavascript(Store.FINGERPRINT_JS, null)
+                    if (store.settings.hideCookiePopups &&
+                        !store.isShieldOffFor(Store.hostOf(url)))
+                        view.evaluateJavascript(Store.COOKIE_POPUP_JS, null)
+                }
                 updateChrome()
             }
         }
@@ -385,7 +433,8 @@ class MainActivity : Activity() {
                 wv.loadDataWithBaseURL(null, isolationBlockedHtml(tab), "text/html", "UTF-8", null)
             tab.url == Store.HOME ->
                 wv.loadDataWithBaseURL(null, homeHtml(tab), "text/html", "UTF-8", null)
-            else -> wv.loadUrl(tab.url)
+            else -> wv.loadUrl(Store.prepareUrl(tab.url, store.settings),
+                Store.privacyHeaders(store.settings))
         }
         return wv
     }
@@ -774,7 +823,9 @@ class MainActivity : Activity() {
     private fun navigateNow(tab: TabState, url: String) {
         tab.url = url
         val wv = currentWeb() ?: return
-        if (url == Store.HOME) wv.loadDataWithBaseURL(null, homeHtml(tab), "text/html", "UTF-8", null) else wv.loadUrl(url)
+        if (url == Store.HOME) wv.loadDataWithBaseURL(null, homeHtml(tab), "text/html", "UTF-8", null)
+        else wv.loadUrl(Store.prepareUrl(url, store.settings),
+            Store.privacyHeaders(store.settings))
         save()
     }
     private fun openInNewTab(url: String) { val t = store.newTab(activeProfile().id, url); store.activeTabId = t.id; refreshAll() }
@@ -1017,20 +1068,88 @@ class MainActivity : Activity() {
             .setNegativeButton("Fechar", null).create()
         dialog.show()
     }
-    /** Escudo: estado de privacidade da aba/perfil atual. */
+    /** Escudo por site: contador de bloqueios da página, ligar/desligar
+     *  neste site, apagar dados deste site e limpar tudo num toque. */
     private fun showShield() {
         val tab = activeTab(); val st = store.settings
+        val host = Store.hostOf(tab?.url)
+        val blocked = tab?.let { blockedCounts[it.id] } ?: 0
+        val off = store.isShieldOffFor(host)
         val msg = buildString {
             append(if (tab?.isPrivate == true)
                 "Aba privada: sessão efêmera, some ao fechar e não entra no histórico.\n\n"
                 else "Perfil: ${activeProfile().name} — login e dados isolados dos outros perfis.\n\n")
-            append("Bloquear rastreadores conhecidos: ${if (st.blockTrackers) "ligado" else "desligado"}\n")
-            append("Bloquear cookies de terceiros: ${if (st.blockThirdPartyCookies) "ligado" else "desligado"}\n")
+            if (host != null) {
+                append("Site: $host\n")
+                append("Escudo neste site: ${if (off) "desligado (exceção sua)" else "ligado"}\n")
+                append("Anúncios/rastreadores bloqueados nesta página: $blocked\n")
+                append("Conexão: ${if (tab?.url?.startsWith("https://") == true) "HTTPS" else "HTTP"}" +
+                    (if (st.upgradeHttps) " (forçar HTTPS ligado)" else "") + "\n")
+            }
+            append("Bloquear anúncios e rastreadores: ${if (st.blockTrackers) "ligado" else "desligado"}\n")
+            append("Cookies de terceiros: ${if (st.blockThirdPartyCookies) "bloqueados" else "permitidos"}\n")
+            append("Parâmetros de rastreamento nos links: ${if (st.stripTrackingParams) "removidos" else "mantidos"}\n")
+            append("Sinal de privacidade (GPC): ${if (st.globalPrivacyControl) "enviado" else "desligado"}\n")
+            append("Anti-fingerprinting: ${if (st.antiFingerprint) "ligado" else "desligado"}\n")
+            append("Pop-up de cookies: ${if (st.hideCookiePopups) "escondido" else "visível"}\n")
             append("Permissões dos sites: ${if (st.permissionsAsk) "perguntar" else "negar"}")
         }
-        AlertDialog.Builder(this).setTitle("Privacidade").setMessage(msg)
-            .setPositiveButton("Configurações") { _, _ -> showSettings() }
+        val builder = AlertDialog.Builder(this).setTitle("Escudo Orion — privacidade")
+            .setMessage(msg)
+        if (host != null) builder.setPositiveButton(
+            if (off) "Ligar escudo neste site" else "Desligar escudo neste site") { _, _ ->
+            store.setShieldOffFor(host, !off); save()
+            toast(if (!off) "Escudo desligado em $host. Recarregando…"
+                  else "Escudo ligado em $host. Recarregando…")
+            currentWeb()?.reload()
+        }
+        builder.setNeutralButton("Apagar dados deste site") { _, _ -> shredSite(host) }
             .setNegativeButton("Fechar", null).show()
+    }
+    /** Apaga cookies/armazenamento/histórico de UM site, sem sair dos
+     *  outros logins (conceito "shred" — desenho e nome Orion). */
+    private fun shredSite(host: String?) {
+        val tab = activeTab()
+        if (host == null || tab == null) return toast("Abra um site primeiro.")
+        AlertDialog.Builder(this).setTitle("Apagar dados de $host?")
+            .setMessage("Apaga cookies, armazenamento e histórico deste site " +
+                "neste perfil. Você pode sair do login dele; os outros sites ficam.")
+            .setPositiveButton("Apagar") { _, _ ->
+                val cm = CookieManager.getInstance()
+                for (scheme in listOf("https", "http")) {
+                    val origin = "$scheme://$host"
+                    try { WebStorage.getInstance().deleteOrigin(origin) } catch (_: Throwable) {}
+                    cm.getCookie(origin)?.split(';')?.forEach { pair ->
+                        val name = pair.substringBefore('=').trim()
+                        if (name.isNotEmpty()) {
+                            cm.setCookie(origin, "$name=; Max-Age=0; Path=/")
+                            cm.setCookie(origin, "$name=; Max-Age=0; Path=/; Domain=.$host")
+                        }
+                    }
+                }
+                cm.flush()
+                store.removeHistoryHost(tab.profileId, host); save()
+                currentWeb()?.clearCache(false)
+                toast("Dados de $host apagados neste perfil.")
+                currentWeb()?.reload()
+            }.setNegativeButton("Cancelar", null).show()
+    }
+    /** Limpar tudo num toque: fecha abas e apaga histórico, cookies, cache
+     *  e armazenamento. Perfis/favoritos/atalhos/notas ficam. */
+    private fun clearEverything() {
+        AlertDialog.Builder(this).setTitle("Limpar tudo agora?")
+            .setMessage("Fecha todas as abas e apaga histórico, cookies, cache e " +
+                "armazenamento de todos os perfis (sai dos logins). Perfis, " +
+                "favoritos, atalhos e notas ficam.")
+            .setPositiveButton("Limpar tudo") { _, _ ->
+                store.clearAllBrowsingData().forEach { destroyTabWebView(it) }
+                webViews.values.forEach { it.clearCache(true); it.clearHistory() }
+                try { WebStorage.getInstance().deleteAllData() } catch (_: Throwable) {}
+                CookieManager.getInstance().removeAllCookies { }
+                CookieManager.getInstance().flush()
+                blockedCounts.clear(); save(); refreshAll()
+                toast("Tudo limpo. Nova guia aberta.")
+            }.setNegativeButton("Cancelar", null).show()
     }
     private fun newPrivateTab() {
         if (!multiProfile) {
@@ -1201,6 +1320,8 @@ class MainActivity : Activity() {
             try { startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }
             catch (_: Exception) { toast("Downloads do sistema indisponível.") } }
         row(R.drawable.ic_extensions, "Extensões") { showExtensions() }
+        row(R.drawable.ic_shield, "Privacidade deste site (escudo)") { showShield() }
+        row(R.drawable.ic_recent, "Limpar tudo agora") { clearEverything() }
         row(R.drawable.ic_globe, "Definir como navegador padrão") { requestDefaultBrowser() }
         row(R.drawable.ic_settings, "Configurações") { showSettings() }
         row(R.drawable.ic_shield, "Sobre o Orion Navegador") { showAbout() }
@@ -1326,10 +1447,15 @@ class MainActivity : Activity() {
                 "Código aberto e livre, licença MIT.\n\n" +
                 "Referências e créditos: layout e identidade originais da família " +
                 "Orion. Boas práticas de navegação móvel (abas no topo, menu, " +
-                "página inicial com atalhos) inspiradas em navegadores como o " +
-                "Vivaldi Android — inspiração apenas, sem cópia de código, " +
-                "ícones ou marca. Motor Chromium via Android System WebView; " +
-                "perfis isolados via androidx.webkit (ProfileStore).\n\n" +
+                "página inicial com atalhos) inspiradas no Vivaldi Android; " +
+                "privacidade por padrão (escudo, bloqueio de anúncios/" +
+                "rastreadores, anti-fingerprinting, apagar dados de um site) " +
+                "inspirada no Brave; limpar tudo num toque, bloquear rastreador " +
+                "antes de carregar, forçar HTTPS e esconder pop-up de cookies " +
+                "inspirados no DuckDuckGo. Inspiração de conceitos apenas, sem " +
+                "cópia de código, ícones, textos ou marca. Motor Chromium via " +
+                "Android System WebView; perfis isolados via androidx.webkit " +
+                "(ProfileStore).\n\n" +
                 "Android ${Build.VERSION.RELEASE} • Isolamento de perfis: " +
                 (if (multiProfile) "ativo (WebView multi-profile)"
                  else "indisponível neste aparelho") +
@@ -1369,8 +1495,21 @@ class MainActivity : Activity() {
             return b
         }
         layout.addView(head("Privacidade"))
-        layout.addView(toggle("Bloquear rastreadores conhecidos", { st.blockTrackers },
-            { st.blockTrackers = it }))
+        layout.addView(toggle("Bloquear anúncios e rastreadores (escudo Orion)",
+            { st.blockTrackers }, { st.blockTrackers = it }))
+        layout.addView(note("Ligado por padrão. Lista embutida leve, sem baixar " +
+            "nada; o escudo na barra mostra quantos foram bloqueados e permite " +
+            "desligar só num site."))
+        layout.addView(toggle("Forçar HTTPS", { st.upgradeHttps },
+            { st.upgradeHttps = it }))
+        layout.addView(toggle("Remover parâmetros de rastreamento dos links",
+            { st.stripTrackingParams }, { st.stripTrackingParams = it }))
+        layout.addView(toggle("Sinal de privacidade (GPC + não rastrear)",
+            { st.globalPrivacyControl }, { st.globalPrivacyControl = it }))
+        layout.addView(toggle("Anti-fingerprinting", { st.antiFingerprint },
+            { st.antiFingerprint = it }))
+        layout.addView(toggle("Esconder pop-up de cookies", { st.hideCookiePopups },
+            { st.hideCookiePopups = it }))
         layout.addView(toggle("Bloquear cookies de terceiros", { st.blockThirdPartyCookies },
             { v -> st.blockThirdPartyCookies = v
               webViews.values.forEach { wv ->
@@ -1383,6 +1522,8 @@ class MainActivity : Activity() {
         layout.addView(cycle("Buscador", listOf("duckduckgo" to "DuckDuckGo",
             "google" to "Google", "bing" to "Bing"), { st.searchEngine },
             { st.searchEngine = it }))
+        layout.addView(btn("Limpar tudo agora (abas, histórico, cookies e cache)") {
+            clearEverything() })
         layout.addView(btn("Limpar histórico deste perfil") {
             store.clearHistory(activeProfile().id); save(); toast("Histórico limpo.") })
         layout.addView(btn("Limpar cache das páginas") {
@@ -1428,8 +1569,9 @@ class MainActivity : Activity() {
         layout.addView(note("O WebView do Android não instala extensões do Chrome."))
         layout.addView(head("Sobre"))
         layout.addView(note("Orion Navegador ${versionName()} • Criador: Daniel (Munhrar) • " +
-            "Código aberto e livre (MIT). Layout original Orion; boas práticas de " +
-            "navegação móvel inspiradas em navegadores como o Vivaldi Android, " +
+            "Código aberto e livre (MIT). Layout original Orion; boas práticas " +
+            "inspiradas em Vivaldi Android (navegação), Brave (privacidade por " +
+            "padrão) e DuckDuckGo (limpar tudo, HTTPS, pop-up de cookies), " +
             "sem cópia de código, ícones ou marca. Motor Chromium (WebView) e " +
             "androidx.webkit. Referências completas no README do GitHub."))
         layout.addView(btn("GitHub do criador") { openInNewTab("https://github.com/Munhrar") })
@@ -1457,8 +1599,8 @@ class MainActivity : Activity() {
         } catch (e: Exception) { toast("Não foi possível baixar: ${e.message}") }
     }
     private fun versionName(): String = try {
-        packageManager.getPackageInfo(packageName, 0).versionName ?: "0.3.13"
-    } catch (_: Exception) { "0.3.13" }
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "0.3.14"
+    } catch (_: Exception) { "0.3.14" }
     private fun checkUpdate() {
         toast("Verificando atualização…")
         thread {

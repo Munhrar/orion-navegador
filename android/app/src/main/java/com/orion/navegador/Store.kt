@@ -26,8 +26,14 @@ data class Settings(
     var theme: String = "dark",            // dark | light | system
     var fontScale: Int = 100,              // 90..125 (zoom de texto das páginas)
     var searchEngine: String = "duckduckgo", // duckduckgo | google | bing
-    var blockTrackers: Boolean = true,     // hosts rastreadores conhecidos
-    var blockThirdPartyCookies: Boolean = false,
+    var blockTrackers: Boolean = true,     // anúncios/rastreadores: ligado por padrão (0.3.14)
+    var blockThirdPartyCookies: Boolean = true, // ligado por padrão (0.3.14)
+    var upgradeHttps: Boolean = true,      // forçar HTTPS (menos rede local)
+    var stripTrackingParams: Boolean = true, // tirar utm_*/fbclid/gclid… dos links
+    var globalPrivacyControl: Boolean = true, // GPC + DNT na navegação principal
+    var antiFingerprint: Boolean = true,   // reduzir sinais do aparelho (WebView)
+    var hideCookiePopups: Boolean = true,  // esconder banner de cookies / recusar
+
     var permissionsAsk: Boolean = false,   // false = negar câmera/mic/localização
     var clearHistoryOnExit: Boolean = false,
     var showFavorites: Boolean = true,
@@ -49,6 +55,8 @@ class Store {
     val readingList = mutableMapOf<String, MutableList<Link>>() // lista de leitura, por perfil
     val notes = mutableMapOf<String, MutableList<Note>>()       // notas, por perfil
     val closedTabs = mutableListOf<ClosedTab>()                  // abas recentes (fechadas), sem privadas
+    /** Sites onde o escudo foi desligado pelo usuário (exceção por site). */
+    val shieldExceptions = mutableSetOf<String>()
     var activeProfileId: String = ""
     var activeTabId: String = ""
     var settings = Settings()
@@ -147,6 +155,33 @@ class Store {
     }
     fun clearHistory(profileId: String) { history[profileId]?.clear() }
     fun clearAllHistory() { history.values.forEach { it.clear() } }
+    fun isShieldOffFor(host: String?): Boolean =
+        host != null && shieldExceptions.contains(host.lowercase().removePrefix("www."))
+    fun setShieldOffFor(host: String?, off: Boolean) {
+        val h = host?.lowercase()?.removePrefix("www.") ?: return
+        if (off) shieldExceptions.add(h) else shieldExceptions.remove(h)
+    }
+    /** Apaga do histórico só as páginas de um site (parte do "apagar dados
+     *  deste site"). Devolve quantas saíram. */
+    fun removeHistoryHost(profileId: String, host: String?): Int {
+        val h = host?.lowercase()?.removePrefix("www.") ?: return 0
+        val list = history[profileId] ?: return 0
+        val before = list.size
+        list.removeAll { hostOf(it.url)?.removePrefix("www.") == h }
+        return before - list.size
+    }
+    /** Botão limpar tudo num toque: fecha as abas, apaga histórico e abas
+     *  recentes e volta para uma nova guia. Perfis, favoritos, atalhos e
+     *  notas ficam (cookies/cache são limpos na camada Android). */
+    fun clearAllBrowsingData(): List<TabState> {
+        val removed = tabs.toList()
+        tabs.clear(); groups.clear(); closedTabs.clear(); clearAllHistory()
+        val p = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
+            ?: createProfile("Principal", 0x7C3AED)
+        activeProfileId = p.id
+        newTab(p.id)
+        return removed
+    }
     /** Troca o perfil da aba (recarrega na sessão do novo perfil). Avatar limpa:
      *  outra conta, outro avatar — coletado de novo na página. Ordem não muda. */
     fun setTabProfile(tabId: String, profileId: String): TabState? {
@@ -315,7 +350,13 @@ class Store {
             .put("showRecents", settings.showRecents)
             .put("showShortcuts", settings.showShortcuts)
             .put("pinExtensions", settings.pinExtensions)
-            .put("startupNewTab", settings.startupNewTab).put("warpOnStart", settings.warpOnStart))
+            .put("startupNewTab", settings.startupNewTab).put("warpOnStart", settings.warpOnStart)
+            .put("upgradeHttps", settings.upgradeHttps)
+            .put("stripTrackingParams", settings.stripTrackingParams)
+            .put("globalPrivacyControl", settings.globalPrivacyControl)
+            .put("antiFingerprint", settings.antiFingerprint)
+            .put("hideCookiePopups", settings.hideCookiePopups))
+        o.put("shieldExceptions", JSONArray(shieldExceptions.toList()))
         return o.toString()
     }
     companion object {
@@ -378,6 +419,9 @@ class Store {
                     for (i in 0 until arr.length()) { val n = arr.getJSONObject(i)
                         list.add(Note(n.optString("t"), n.optLong("at"))) }
                     st.notes[k] = list }
+                val exc = o.optJSONArray("shieldExceptions") ?: JSONArray()
+                for (i in 0 until exc.length()) exc.optString(i).trim().lowercase()
+                    .removePrefix("www.").takeIf { it.isNotEmpty() }?.let { st.shieldExceptions.add(it) }
                 st.activeProfileId = o.optString("activeProfile"); st.activeTabId = o.optString("activeTab")
                 o.optJSONObject("settings")?.let { c ->
                     val d = Settings()
@@ -395,7 +439,12 @@ class Store {
                         showShortcuts = c.optBoolean("showShortcuts", d.showShortcuts),
                         pinExtensions = c.optBoolean("pinExtensions", d.pinExtensions),
                         startupNewTab = c.optBoolean("startupNewTab", d.startupNewTab),
-                        warpOnStart = c.optBoolean("warpOnStart", d.warpOnStart))
+                        warpOnStart = c.optBoolean("warpOnStart", d.warpOnStart),
+                        upgradeHttps = c.optBoolean("upgradeHttps", d.upgradeHttps),
+                        stripTrackingParams = c.optBoolean("stripTrackingParams", d.stripTrackingParams),
+                        globalPrivacyControl = c.optBoolean("globalPrivacyControl", d.globalPrivacyControl),
+                        antiFingerprint = c.optBoolean("antiFingerprint", d.antiFingerprint),
+                        hideCookiePopups = c.optBoolean("hideCookiePopups", d.hideCookiePopups))
                 }
             } catch (_: Exception) { /* estado corrompido: começa limpo, sem quebrar */ }
             return st
@@ -470,18 +519,142 @@ class Store {
                 else -> "https://duckduckgo.com/?q=$q"
             }
         }
-        /** Rastreador conhecido (sub-recurso): bloqueio de privacidade. */
+        fun hostOf(url: String?): String? =
+            try { java.net.URI(url ?: "").host?.lowercase() } catch (_: Exception) { null }
+        /** Anúncio/rastreador conhecido (sub-recurso): lista embutida leve,
+         *  sem baixar nada, ligada por padrão. Domínios de redes de anúncio
+         *  e medição — nunca o site que a pessoa abriu (ver shouldBlock). */
         fun isTrackerHost(host: String?): Boolean {
             val h = host?.lowercase()?.removePrefix("www.") ?: return false
             return TRACKER_HOSTS.any { h == it || h.endsWith(".$it") }
         }
+        /** Decide o bloqueio de um sub-recurso: escudo ligado, fora da
+         *  exceção do site e terceiro (não é o próprio site da página). */
+        fun shouldBlock(requestHost: String?, pageHost: String?,
+                        shieldOn: Boolean, shieldOffForSite: Boolean): Boolean {
+            if (!shieldOn || shieldOffForSite) return false
+            val rh = requestHost?.lowercase()?.removePrefix("www.") ?: return false
+            val ph = pageHost?.lowercase()?.removePrefix("www.")
+            if (ph != null && (rh == ph || rh.endsWith(".$ph") || ph.endsWith(".$rh"))) return false
+            return isTrackerHost(rh)
+        }
         private val TRACKER_HOSTS = setOf(
+            // anúncios
             "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+            "googleads.g.doubleclick.net", "pagead2.googlesyndication.com",
+            "amazon-adsystem.com", "adnxs.com", "criteo.com", "criteo.net",
+            "taboola.com", "outbrain.com", "mgid.com", "revcontent.com",
+            "zergnet.com", "media.net", "pubmatic.com", "rubiconproject.com",
+            "openx.net", "smartadserver.com", "yieldmo.com", "sharethrough.com",
+            "teads.tv", "adsrvr.org", "bidswitch.net", "casalemedia.com",
+            "contextweb.com", "gumgum.com", "sovrn.com", "indexww.com",
+            "propellerads.com", "popads.net", "exoclick.com", "adsterra.com",
+            "monetag.com", "hilltopads.net", "clickadu.com", "adcash.com",
+            "evadav.com", "trafficjunky.net", "juicyads.com", "adform.net",
+            "flashtalking.com", "serving-sys.com", "2mdn.net", "innovid.com",
+            "spotxchange.com", "spotx.tv", "springserve.com", "connatix.com",
+            // medição / rastreamento
             "google-analytics.com", "googletagmanager.com", "facebook.net",
             "connect.facebook.net", "scorecardresearch.com", "quantserve.com",
-            "adnxs.com", "criteo.com", "taboola.com", "outbrain.com",
-            "amazon-adsystem.com", "adsrvr.org", "hotjar.com", "mixpanel.com",
-            "segment.io", "fullstory.com", "clarity.ms", "mc.yandex.ru")
+            "hotjar.com", "mixpanel.com", "segment.io", "segment.com",
+            "fullstory.com", "clarity.ms", "mc.yandex.ru", "amplitude.com",
+            "heapanalytics.com", "logrocket.com", "logrocket.io",
+            "mouseflow.com", "luckyorange.com", "crazyegg.com", "chartbeat.com",
+            "parsely.com", "onesignal.com", "pushengage.com", "sailthru.com",
+            "bluekai.com", "demdex.net", "krxd.net", "exelator.com",
+            "eyeota.net", "tapad.com", "rlcdn.com", "agkn.com", "adsymptotic.com",
+            "adroll.com", "mathtag.com", "turn.com", "serving-sys.com",
+            "adjust.com", "appsflyer.com",
+            "kochava.com", "singular.net", "tenjin.io",
+            "analytics.twitter.com", "static.ads-twitter.com", "snap.licdn.com",
+            "px.ads.linkedin.com", "bat.bing.com", "ads.yahoo.com",
+            "analytics.yahoo.com", "fls.doubleclick.net", "ad.doubleclick.net")
+        /** Parâmetros de rastreamento tirados dos links (o resto fica). */
+        private val TRACKING_PARAMS = setOf(
+            "fbclid", "gclid", "dclid", "gclsrc", "msclkid", "mc_eid", "mc_cid",
+            "igshid", "yclid", "twclid", "ttclid", "li_fat_id", "vero_id",
+            "rb_clickid", "s_cid", "_ga", "_gl", "hsa_acc", "hsa_cam",
+            "hsa_grp", "hsa_ad", "hsa_src", "hsa_tgt", "hsa_kw", "hsa_mt",
+            "hsa_net", "hsa_ver", "mkt_tok", "oly_anon_id", "oly_enc_id",
+            "__s", "wickedid", "pk_campaign", "pk_kwd", "piwik_campaign",
+            "piwik_kwd", "mtm_campaign", "mtm_keyword", "matomo_campaign",
+            "matomo_keyword", "spm", "scm", "ref_src", "ref_url")
+        fun stripTrackingParams(url: String): String {
+            if (!url.startsWith("http")) return url
+            val hashAt = url.indexOf('#')
+            val fragment = if (hashAt >= 0) url.substring(hashAt) else ""
+            val base = if (hashAt >= 0) url.substring(0, hashAt) else url
+            val qAt = base.indexOf('?')
+            if (qAt < 0) return url
+            val kept = base.substring(qAt + 1).split('&').filter { part ->
+                if (part.isEmpty()) return@filter false
+                val key = part.substringBefore('=').lowercase()
+                !key.startsWith("utm_") && key !in TRACKING_PARAMS
+            }
+            val path = base.substring(0, qAt)
+            return if (kept.isEmpty()) path + fragment
+                   else path + "?" + kept.joinToString("&") + fragment
+        }
+        /** Rede local continua em http (painel do Merlin, roteador etc.). */
+        fun isLocalHost(host: String?): Boolean {
+            val h = host?.lowercase() ?: return false
+            if (h == "localhost" || h.endsWith(".local") || h == "::1") return true
+            val parts = h.split('.').map { it.toIntOrNull() }
+            if (parts.size != 4 || parts.any { it == null }) return false
+            val a = parts[0]!!; val b = parts[1]!!
+            return a == 127 || a == 10 || (a == 192 && b == 168) ||
+                (a == 172 && b in 16..31) || (a == 169 && b == 254)
+        }
+        fun upgradeToHttps(url: String): String {
+            if (!url.startsWith("http://")) return url
+            if (isLocalHost(hostOf(url))) return url
+            return "https://" + url.removePrefix("http://")
+        }
+        /** URL pronta para navegar: limpa rastreamento e força HTTPS,
+         *  conforme as configurações. */
+        fun prepareUrl(url: String, st: Settings): String {
+            var u = url
+            if (st.stripTrackingParams) u = stripTrackingParams(u)
+            if (st.upgradeHttps) u = upgradeToHttps(u)
+            return u
+        }
+        /** Cabeçalhos de privacidade da navegação principal (GPC + DNT).
+         *  Sub-recursos do WebView não aceitam cabeçalho extra sem proxy,
+         *  então o sinal vai na página e no navigator (JS). */
+        fun privacyHeaders(st: Settings): Map<String, String> =
+            if (st.globalPrivacyControl) mapOf("Sec-GPC" to "1", "DNT" to "1")
+            else emptyMap()
+        /** Anti-fingerprinting viável no WebView (injeção pós-carga, tudo
+         *  em try/catch para nunca quebrar a página): GPC no navigator e
+         *  sinais do aparelho nivelados (núcleos, memória, GPU genérica).
+         *  Não é farbling de motor como no Brave — é o que o WebView deixa. */
+        const val FINGERPRINT_JS = "(function(){try{" +
+            "Object.defineProperty(navigator,'globalPrivacyControl',{get:function(){return true;}});" +
+            "Object.defineProperty(navigator,'hardwareConcurrency',{get:function(){return 4;}});" +
+            "if('deviceMemory' in navigator)Object.defineProperty(navigator,'deviceMemory',{get:function(){return 4;}});" +
+            "var gp=window.WebGLRenderingContext&&WebGLRenderingContext.prototype.getParameter;" +
+            "if(gp){WebGLRenderingContext.prototype.getParameter=function(p){" +
+            "if(p===37445)return 'Orion';if(p===37446)return 'Orion Graphics';" +
+            "return gp.call(this,p);};}" +
+            "}catch(e){}})()"
+        /** Esconde banner de cookies e clica só em recusar/necessários
+         *  (nunca em aceitar). Seletores comuns, sem quebrar a página. */
+        const val COOKIE_POPUP_JS = "(function(){try{" +
+            "var words=['recusar','rejeitar','reject','only necessary','apenas necessários'," +
+            "'somente necessários','necessary only','decline','não aceitar','continuar sem aceitar'];" +
+            "var btns=document.querySelectorAll('button,a,[role=button]');" +
+            "for(var i=0;i<btns.length;i++){var t=(btns[i].textContent||'').trim().toLowerCase();" +
+            "if(t.length>40)continue;" +
+            "for(var j=0;j<words.length;j++){if(t===words[j]||t.indexOf(words[j])===0){" +
+            "try{btns[i].click();}catch(e){}return;}}}" +
+            "var sel='[id*=cookie i],[class*=cookie i],[id*=consent i],[class*=consent i]," +
+            "[id*=gdpr i],[class*=gdpr i],[id*=privacy-banner i],[class*=privacy-banner i]';" +
+            "var els=document.querySelectorAll(sel);" +
+            "for(var k=0;k<els.length;k++){var el=els[k];var r=el.getBoundingClientRect();" +
+            "var pos='';try{pos=getComputedStyle(el).position;}catch(e){}" +
+            "if((pos==='fixed'||pos==='sticky')&&r.height>0&&r.height<window.innerHeight*0.6)" +
+            "el.style.setProperty('display','none','important');}" +
+            "}catch(e){}})()"
         /** Compara versões "0.3.1" x "0.3.11" (release do GitHub). */
         fun isNewer(remote: String, local: String): Boolean {
             fun parts(v: String) = v.trim().removePrefix("v").split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
