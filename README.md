@@ -23,7 +23,7 @@ npm start
 - **Downloads** com lista, progresso, cancelar, abrir arquivo/pasta (gaveta ⬇), salvos na pasta Downloads sem sobrescrever.
 - **Buscar na página** (Ctrl+F), **zoom** por aba (botões, Ctrl+/−/0), imprimir, tela cheia, salvar página.
 - **Bloqueio básico de rastreadores** por lista de domínios embutida, ligado por padrão e desligável por perfil (⚙ ou menu do perfil).
-- **Extensões por perfil** (gaveta 🧩): instalar pela Chrome Web Store colando URL/ID ou por arquivo `.crx`/`.zip`, listar e remover. Aviso honesto: o motor suporta parte das extensões do Chrome; as que dependem de APIs exclusivas do Chrome podem não funcionar.
+- **Extensões por perfil, sem trabalho**: botão **🛒 Loja** na barra principal (e no menu) abre a Chrome Web Store numa aba do perfil; na página de uma extensão aparece a faixa **Instalar no Orion** no topo — um clique, confirmação simples na própria faixa e instala neste perfil, sem abrir gaveta. A gaveta 🧩 continua como alternativa (colar URL/ID, arquivo `.crx`/`.zip`, listar e remover). Aviso honesto: o motor suporta parte das extensões do Chrome; as que dependem de APIs exclusivas do Chrome podem não funcionar.
 - **Painéis Orion** na barra lateral, sob demanda e em view isolada:
   - **Merlin Driver** — abre o painel web local (`127.0.0.1:8973`, app do Merlin precisa estar aberto e pede o token dele).
   - **Orion PDF Edit** e **Criador de Currículos** — espaço reservado (sem código neste workspace).
@@ -67,6 +67,18 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 
 - Atualização silenciosa reabre o Orion ao terminar (launcher com log em `updates/atualizacao.log` e novas tentativas).
 - Instalador Windows cria atalho no desktop e no menu Iniciar; atualização silenciosa mantém/recria os atalhos.
+- Barra lateral corrigida: painéis e gavetas (favoritos, histórico, downloads,
+  extensões, configurações) abrem ao lado da página sem esconder a barra
+  superior; a nova aba fica sempre centralizada na área visível da página.
+- "Buscar na página" só aparece com Ctrl+F; o × e o Esc fecham a barra e
+  limpam o destaque na página.
+- Sites veem o Orion como Chrome atual (User-Agent com a versão real do
+  Chromium do motor, sem Electron/Orion) — sem pop-up "Use o Chrome" no
+  Google; logins e cookies dos perfis não são tocados.
+- Página ocupa a largura toda quando nenhum painel/gaveta está aberto
+  (sem faixa escura à direita), inclusive ao maximizar/restaurar.
+- "+ Perfil" (e grupo de abas) abre o diálogo claro sobre a página, em view
+  própria no topo; cancelar/concluir/Esc/clique fora restaura a tela.
 
 ## Novidades da v0.3.0
 

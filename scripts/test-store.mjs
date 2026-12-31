@@ -64,7 +64,7 @@ console.log(`\n${n} testes passaram`);
 
 // --- Fase 1 ---
 import zlib from 'node:zlib';
-const { isTrackerUrl, parseExtensionId, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions } =
+const { isTrackerUrl, parseExtensionId, detectStoreExtension, storeBanner, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions } =
   createRequire(import.meta.url)('../src/main/lib.js');
 const { decideAutoUpdate, pickAsset, assetSha256, buildInstallScript } =
   createRequire(import.meta.url)('../src/main/updater.js');
@@ -103,6 +103,32 @@ check('parseExtensionId: URL da loja, ID puro e lixo', () => {
   assert.equal(parseExtensionId(id), id);
   assert.equal(parseExtensionId('qualquer coisa'), null);
 });
+check('detectStoreExtension: página da loja (nova e antiga) e o resto não', () => {
+  const id = 'cjpalhdlnbpafiamejdnhcphjbkeiagm';
+  assert.deepEqual(detectStoreExtension('https://chromewebstore.google.com/detail/ublock-origin/' + id), { id, slug: 'ublock-origin' });
+  assert.deepEqual(detectStoreExtension('https://chromewebstore.google.com/detail/ublock-origin/' + id + '?hl=pt-BR'), { id, slug: 'ublock-origin' });
+  assert.deepEqual(detectStoreExtension('https://chrome.google.com/webstore/detail/ublock-origin/' + id), { id, slug: 'ublock-origin' });
+  assert.equal(detectStoreExtension(WEBSTORE_URL), null);
+  assert.equal(detectStoreExtension('https://chromewebstore.google.com/category/extensions'), null);
+  assert.equal(detectStoreExtension('https://example.com/detail/ublock-origin/' + id), null);
+  assert.equal(detectStoreExtension('https://chromewebstore.google.com/detail/ublock-origin/xyz'), null);
+  assert.equal(detectStoreExtension('não é url'), null);
+  assert.equal(WEBSTORE_URL, 'https://chromewebstore.google.com/');
+});
+check('storeBanner: faixa só na página da extensão, um clique com confirmação', () => {
+  const ext = { id: 'a'.repeat(32), slug: 'ublock-origin', installed: false };
+  assert.deepEqual(storeBanner(ext, null, 'idle'), { mode: 'offer', name: 'ublock origin' });
+  assert.equal(storeBanner(ext, null, 'confirm').mode, 'confirm');
+  assert.equal(storeBanner(ext, null, 'installing').mode, 'installing');
+  assert.equal(storeBanner(ext, null, 'error').mode, 'error');
+  assert.equal(storeBanner({ ...ext, installed: true }, null, 'idle').mode, 'installed');
+  assert.equal(storeBanner(ext, ext.id, 'idle'), null);            // dispensada
+  assert.equal(storeBanner(ext, ext.id, 'installing').mode, 'installing'); // instalando não some
+  assert.equal(storeBanner(ext, 'b'.repeat(32), 'idle').mode, 'offer');    // outra extensão volta
+  assert.equal(storeBanner(null, null, 'idle'), null);
+  assert.equal(storeBanner({ id: '', slug: 'x' }, null, 'idle'), null);
+});
+
 check('extractZip: extrai deflate e rejeita fuga de caminho', () => {
   const makeZip = (name, data) => {
     const comp = zlib.deflateRawSync(data);
@@ -335,3 +361,120 @@ check('migração v3: abas ganham profileId e ordem global', () => {
 });
 fs.rmSync(dir4, { recursive: true, force: true });
 console.log(`\nTotal com aba-perfil: ${n} testes passaram`);
+
+// --- Layout barra lateral: painel/gaveta ao lado, barra superior intacta ---
+const { computeLayout } = createRequire(import.meta.url)('../src/main/lib.js');
+check('layout: sem painel/gaveta, página ocupa área visível abaixo da barra', () => {
+  const b = computeLayout({ width: 1280, height: 820, chromeH: 104, contentLeft: 76 });
+  assert.deepEqual(b.tab, { x: 76, y: 104, width: 1204, height: 716 });
+  assert.equal(b.panel, null); assert.equal(b.drawer, null);
+});
+check('layout: painel à direita e gaveta à esquerda não mudam chromeH', () => {
+  const base = { width: 1280, height: 820, chromeH: 104, contentLeft: 76 };
+  const p = computeLayout({ ...base, panelOpen: true });
+  assert.equal(p.tab.y, 104); assert.equal(p.panel.y, 104);
+  assert.equal(p.panel.x + p.panel.width, 1280);
+  assert.equal(p.tab.width, 1204 - 420);
+  const d = computeLayout({ ...base, drawerOpen: true });
+  assert.equal(d.drawer.x, 76); assert.equal(d.tab.x, 76 + 380);
+  assert.equal(d.tab.y, 104);
+  const both = computeLayout({ ...base, panelOpen: true, drawerOpen: true });
+  assert.equal(both.tab.x, 456); assert.equal(both.tab.width, 404);
+  // fechar volta exatamente ao original (nova aba recentraliza na área visível)
+  assert.deepEqual(computeLayout(base).tab, { x: 76, y: 104, width: 1204, height: 716 });
+});
+check('layout: janela estreita encolhe painel/gaveta antes da página', () => {
+  const b = computeLayout({ width: 760, height: 600, chromeH: 104, contentLeft: 76, panelOpen: true, drawerOpen: true });
+  assert.ok(b.tab.width >= 200, 'página mínima: ' + b.tab.width);
+  assert.equal(b.drawer.x + b.drawer.width, b.tab.x);
+  assert.equal(b.tab.x + b.tab.width, b.panel.x);
+});
+check('interface: find oculto de verdade, gaveta fora do cabeçalho, nova aba centrada', () => {
+  const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
+  const nt = fs.readFileSync(new URL('../src/renderer/newtab.html', import.meta.url), 'utf8');
+  assert.ok(css.includes('#find-row[hidden]'));
+  assert.ok(css.includes('body.drawer-mode'));
+  assert.ok(html.indexOf('id="drawer"') > html.indexOf('</header>'));
+  assert.ok(nt.includes('text-align: center'));
+  assert.ok(nt.includes('margin: 34px auto 0'));
+});
+console.log(`\nTotal com layout da barra lateral: ${n} testes passaram`);
+
+check('buscar na página: X/Esc fecham, limpa destaque, só abre com Ctrl+F', () => {
+  const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('id="find-row" hidden'), 'começa fechada');
+  assert.ok(css.includes('#find-row[hidden] { display: none !important; }'), 'hidden vence o display:flex');
+  assert.ok(app.includes("$('find-close').onclick = closeFind"), 'X fecha');
+  assert.ok(app.includes("if (e.key === 'Escape') closeFind();"), 'Esc no campo fecha');
+  assert.ok(app.includes("else if (k === 'escape') closeFind();"), 'Esc na página fecha');
+  assert.ok(app.includes("$('find-row').hidden = true; $('find-count').textContent = '';"), 'fecha e limpa contador');
+  assert.ok(main.includes("stopFindInPage('clearSelection')"), 'limpa destaque');
+  assert.ok(main.includes("k === 'escape' && findOpen"), 'motor só captura Esc com busca aberta');
+  assert.equal((app.match(/hidden = false/g) || []).length >= 1, true);
+  assert.ok(app.includes("mod && k === 'f'"), 'abre com Ctrl+F');
+});
+console.log(`\nTotal com buscar na página: ${n} testes passaram`);
+
+check('UA Chrome atual: sem Electron/Orion, versão do motor, por plataforma', () => {
+  const { chromeUserAgent, chromeClientHints, chromeMajor } =
+    createRequire(import.meta.url)('../src/main/lib.js');
+  const win = chromeUserAgent({ platform: 'win32', arch: 'x64', chromeVersion: '144.0.7559.59' });
+  assert.equal(win, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    + '(KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36');
+  assert.ok(!/Electron|Orion/.test(win), 'sem tokens que disparam "Use o Chrome"');
+  assert.ok(chromeUserAgent({ platform: 'linux', arch: 'x64', chromeVersion: '140.1' })
+    .includes('(X11; Linux x86_64)'));
+  assert.ok(chromeUserAgent({ platform: 'linux', arch: 'arm64', chromeVersion: '140.1' })
+    .includes('(X11; Linux aarch64)'));
+  assert.ok(chromeUserAgent({ platform: 'darwin', arch: 'arm64', chromeVersion: '140.1' })
+    .includes('(Macintosh; Intel Mac OS X 10_15_7)'));
+  assert.equal(chromeMajor(''), '131'); // fallback sem versão do motor
+  const hints = chromeClientHints('144.0.7559.59');
+  assert.ok(hints['sec-ch-ua'].includes('"Google Chrome";v="144"'));
+  assert.ok(hints['sec-ch-ua-full-version-list'].includes('"Google Chrome";v="144.0.0.0"'));
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  assert.ok(main.includes('app.userAgentFallback = CHROME_UA'), 'fallback global');
+  assert.ok(main.includes('applyChromeIdentity(ses)'), 'UA na sessão do perfil');
+  assert.ok(main.includes('wc.setUserAgent(CHROME_UA)'), 'UA na aba antes da carga');
+  assert.ok(main.includes('alignClientHints(ses)'), 'client hints alinhados');
+});
+
+check('layout: sem painel/gaveta a página encosta na direita (sem faixa escura)', () => {
+  for (const width of [1920, 1280, 900, 760]) {
+    const b = computeLayout({ width, height: 900, chromeH: 149, contentLeft: 76 });
+    assert.equal(b.tab.x + b.tab.width, width, 'largura ' + width);
+    assert.equal(b.panel, null); assert.equal(b.drawer, null);
+  }
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  assert.ok(main.includes('if (!pv || pv.webContents.isDestroyed()) openPanelId = null'),
+    'painel sem view viva não reserva faixa');
+  assert.ok(main.includes("for (const ev of ['maximize', 'unmaximize', 'restore'"),
+    'relayout ao maximizar/restaurar');
+  assert.ok(main.includes('scheduleLayout()'), 'relayout no tick seguinte');
+});
+
+check('modal de perfil: view no topo, claro, cancelar/concluir restaura', () => {
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
+  const preload = fs.readFileSync(new URL('../src/main/preload.js', import.meta.url), 'utf8');
+  assert.ok(main.includes("openModalView('profile'"), 'modal em view própria');
+  assert.ok(main.includes('modalView.setBounds({ x: 0, y: 0, width: w, height: h })'),
+    'modal cobre a janela inteira, no topo');
+  assert.ok(main.includes('function closeModalView()'), 'fechar remove a view');
+  assert.ok(main.includes("on('ui:close-modal'"), 'IPC de fechar');
+  assert.ok(preload.includes('openProfileModal'), 'ponte do modal');
+  assert.ok(app.includes('window.orion.openProfileModal(profile ? profile.id : null)'),
+    '+ Perfil abre o modal do topo, não o escondido atrás da página');
+  assert.ok(app.includes("if (modalMode) window.orion.closeModal()"),
+    'cancelar/concluir fecha e restaura');
+  assert.ok(app.includes("if (e.target === $('modal')) closeModal()"), 'clique fora cancela');
+  assert.ok(css.includes('body.modal-mode #modal'), 'fundo translúcido no modo modal');
+  assert.ok(main.includes("openModalView('profile', {})"), 'smoke abre o modal de perfil');
+  assert.ok(main.includes("modal=' + (modalOk ? 'ok'"), 'smoke confere o modal');
+});
+console.log(`\nTotal com UA/layout/modal: ${n} testes passaram`);

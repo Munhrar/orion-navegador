@@ -51,6 +51,68 @@ function parseExtensionId(input) {
   return m ? m[0] : null;
 }
 
+const WEBSTORE_URL = 'https://chromewebstore.google.com/';
+
+// Identidade de navegação compatível com o Chrome atual: usa a versão real
+// do Chromium do motor (process.versions.chrome no processo principal), no
+// formato reduzido que o Chrome envia hoje (Chrome/<maior>.0.0.0), sem os
+// tokens Electron/Orion que fazem sites (ex.: Google) tratarem o Orion como
+// navegador estranho e mostrarem pop-up "Use o Chrome". Cookies/logins das
+// sessões não são tocados — só a apresentação muda.
+function chromeMajor(chromeVersion) {
+  const m = String(chromeVersion || '').match(/^(\d+)/);
+  return m ? m[1] : '131';
+}
+function chromeUserAgent({ platform, arch, chromeVersion } = {}) {
+  const major = chromeMajor(chromeVersion);
+  let os;
+  if (platform === 'win32') os = 'Windows NT 10.0; Win64; x64';
+  else if (platform === 'darwin') os = 'Macintosh; Intel Mac OS X 10_15_7';
+  else os = 'X11; Linux ' + (arch === 'arm64' ? 'aarch64' : 'x86_64');
+  return 'Mozilla/5.0 (' + os + ') AppleWebKit/537.36 (KHTML, like Gecko) Chrome/'
+    + major + '.0.0.0 Safari/537.36';
+}
+// Client Hints alinhados ao UA (só substituem os cabeçalhos que o motor já
+// enviaria; nada é acrescentado a requisições que não os levam).
+function chromeClientHints(chromeVersion) {
+  const major = chromeMajor(chromeVersion);
+  return {
+    'sec-ch-ua': '"Google Chrome";v="' + major + '", "Chromium";v="' + major + '", "Not_A Brand";v="24"',
+    'sec-ch-ua-full-version-list': '"Google Chrome";v="' + major + '.0.0.0", "Chromium";v="'
+      + major + '.0.0.0", "Not_A Brand";v="24.0.0.0"',
+  };
+}
+
+// Detecta se a URL é a página de uma extensão na Chrome Web Store
+// (nova: chromewebstore.google.com/detail/<nome>/<id>; antiga:
+// chrome.google.com/webstore/detail/<nome>/<id>). Devolve { id, slug } ou null.
+function detectStoreExtension(url) {
+  let u;
+  try { u = new URL(String(url || '')); } catch { return null; }
+  if (u.protocol !== 'https:') return null;
+  const parts = u.pathname.split('/').filter(Boolean);
+  let rest = null;
+  if (u.hostname === 'chromewebstore.google.com' && parts[0] === 'detail') rest = parts.slice(1);
+  else if (u.hostname === 'chrome.google.com' && parts[0] === 'webstore' && parts[1] === 'detail') rest = parts.slice(2);
+  if (!rest || !rest.length) return null;
+  const id = rest[rest.length - 1];
+  if (!/^[a-p]{32}$/.test(id)) return null;
+  const slug = rest.length > 1 ? rest.slice(0, -1).join('-') : '';
+  return { id, slug };
+}
+
+// Faixa "Instalar no Orion": aparece só na página de uma extensão da loja,
+// sem abrir gaveta. phase: idle|confirm|installing|error|done.
+// Devolve { mode, name } ou null (escondida/dispensada).
+function storeBanner(ext, dismissedId, phase) {
+  if (!ext || !ext.id) return null;
+  if (dismissedId && dismissedId === ext.id && phase !== 'installing') return null;
+  const name = ext.slug ? ext.slug.replace(/-/g, ' ') : 'esta extensão';
+  if (ext.installed) return { mode: 'installed', name };
+  const mode = ['confirm', 'installing', 'error'].includes(phase) ? phase : 'offer';
+  return { mode, name };
+}
+
 // Extrai um .zip (ou .crx, que é zip com cabeçalho) sem dependências.
 // Só métodos stored (0) e deflate (8); rejeita caminho que escape do destino.
 function extractZip(buffer, destDir) {
@@ -233,4 +295,4 @@ function computeLayout({ width, height, chromeH, contentLeft, panelOpen, drawerO
   };
 }
 
-module.exports = { computeLayout, sanitizeIconUrl, isMuseUrl, chooseAvatarCandidate, pickTabIcon, AVATAR_PROBE_SCRIPT, TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };
+module.exports = { computeLayout, chromeUserAgent, chromeClientHints, chromeMajor, sanitizeIconUrl, isMuseUrl, chooseAvatarCandidate, pickTabIcon, AVATAR_PROBE_SCRIPT, TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, detectStoreExtension, storeBanner, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };

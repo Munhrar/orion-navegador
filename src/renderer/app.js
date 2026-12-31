@@ -1,17 +1,23 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
 let state = null, editingId = null, extMsg = '';
+let bannerDismissed = null, bannerPhase = 'idle', bannerMsg = '', bannerFor = null, bannerSig = '';
 // Modo gaveta: esta mesma página roda numa view ao lado da aba (favoritos,
 // histórico, downloads, extensões, config) — abrir não mexe na barra superior.
-const drawerMode = new URLSearchParams(location.search).get('drawer');
+const urlParams = new URLSearchParams(location.search);
+const drawerMode = urlParams.get('drawer');
+// Modal roda em view própria no topo da página (ver main.js): aqui só o
+// formulário, translúcido sobre a página — nunca escondido atrás dela.
+const modalMode = urlParams.get('modal');
 let drawer = drawerMode || null;
 if (drawerMode) document.body.classList.add('drawer-mode');
+if (modalMode) document.body.classList.add('modal-mode');
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const fmtBytes = (n) => !n ? '0 B' : n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB' : (n/1048576).toFixed(1) + ' MB';
 
 function syncChromeHeight() {
-  if (drawerMode) return; // gaveta não reporta altura: barra superior intacta
+  if (drawerMode || modalMode) return; // gaveta/modal não reportam altura
   requestAnimationFrame(() => {
     const left = document.body.classList.contains('vertical-tabs') ? 76 + 220 : 76;
     const h = $('chrome').offsetHeight;
@@ -21,7 +27,7 @@ function syncChromeHeight() {
 }
 
 function render(s) {
-  if (!s) return;
+  if (!s || modalMode) return; // modal só mostra o formulário
   state = s;
   $('profiles').replaceChildren(...s.profiles.map(p => {
     const b = el('button', 'profile' + (p.id === s.activeProfileId ? ' active' : ''));
@@ -61,10 +67,62 @@ function render(s) {
     b.classList.toggle('active', s.openDrawerId === b.dataset.drawer);
     b.setAttribute('aria-pressed', s.openDrawerId === b.dataset.drawer ? 'true' : 'false');
   }
+  renderStoreBanner(s);
   renderDrawer();
   syncChromeHeight();
 }
 
+
+// Faixa "Instalar no Orion": na página de uma extensão da loja, um clique
+// (com confirmação simples na própria faixa) instala neste perfil — sem
+// precisar abrir a gaveta. Dispensável com ×; volta na próxima extensão.
+function renderStoreBanner(s) {
+  const box = $('store-banner');
+  if (drawerMode || !box) return;
+  const ext = s.storeExtension;
+  if (!ext || (bannerFor && bannerFor !== ext.id)) { bannerPhase = 'idle'; bannerMsg = ''; }
+  bannerFor = ext ? ext.id : null;
+  const profile = s.profiles.find(x => x.id === s.activeProfileId);
+  const sig = [ext && ext.id, ext && ext.installed, bannerDismissed, bannerPhase, bannerMsg,
+    profile && profile.name].join('|');
+  if (sig === bannerSig) return; // não reconstruir a cada pushState (foco/clique)
+  bannerSig = sig;
+  if (!ext || (bannerDismissed === ext.id && bannerPhase !== 'installing')) { box.hidden = true; return; }
+  const nome = ext.slug ? ext.slug.replace(/-/g, ' ') : 'esta extensão';
+  const prof = profile ? profile.name : '';
+  const kids = [el('span', 'banner-icon', '🧩')];
+  const dismiss = () => { bannerDismissed = ext.id; bannerPhase = 'idle'; bannerSig = ''; renderStoreBanner(state); syncChromeHeight(); };
+  if (ext.installed) {
+    kids.push(el('span', 'banner-text', '✓ “' + nome + '” já está instalada no perfil ' + prof + '.'));
+  } else if (bannerPhase === 'confirm') {
+    kids.push(el('span', 'banner-text', 'Instalar “' + nome + '” no perfil ' + prof + '?'));
+    const yes = el('button', 'banner-install', 'Instalar');
+    yes.onclick = async () => {
+      bannerPhase = 'installing'; bannerMsg = ''; bannerSig = ''; renderStoreBanner(state);
+      try { render(await window.orion.installCurrentExtension()); bannerPhase = 'idle'; }
+      catch (e) { bannerPhase = 'error';
+        bannerMsg = 'Não deu: ' + String(e.message || e).replace(/^Error invoking remote method '[^']+': Error: /, ''); }
+      bannerSig = ''; renderStoreBanner(state); syncChromeHeight();
+    };
+    const no = el('button', '', 'Cancelar');
+    no.onclick = () => { bannerPhase = 'idle'; bannerSig = ''; renderStoreBanner(state); };
+    kids.push(yes, no);
+  } else if (bannerPhase === 'installing') {
+    kids.push(el('span', 'banner-text', 'Baixando e instalando “' + nome + '” no perfil ' + prof + '…'));
+  } else {
+    kids.push(el('span', 'banner-text', bannerPhase === 'error' && bannerMsg ? bannerMsg
+      : 'Você está na página de “' + nome + '”.'));
+    const go = el('button', 'banner-install', 'Instalar no Orion');
+    go.title = 'Instala esta extensão no perfil ' + prof + ', sem sair da página';
+    go.onclick = () => { bannerPhase = 'confirm'; bannerSig = ''; renderStoreBanner(state); };
+    kids.push(go);
+  }
+  const x = el('button', 'banner-close', '×'); x.title = 'Esconder'; x.setAttribute('aria-label', 'Esconder faixa');
+  x.onclick = dismiss;
+  kids.push(x);
+  box.replaceChildren(...kids);
+  box.hidden = false;
+}
 
 // Abas agrupáveis: cabeçalho do grupo (nome/cor/contagem) + abas juntas;
 // recolher esconde as abas do grupo (a ativa nunca some). Arrastar aba
@@ -150,15 +208,18 @@ function renderTabs(s) {
 }
 let groupEdit = null; // { groupId } renomear | { tabId } novo com a aba | {} novo
 function openGroupModal(info) {
+  if (!modalMode) { window.orion.openGroupModal(info || {}); return; }
   groupEdit = info || {};
-  const g = groupEdit.groupId && state ? (state.groups || []).find(x => x.id === groupEdit.groupId) : null;
-  $('group-title').textContent = g ? 'Editar grupo' : 'Novo grupo de abas';
-  $('group-name').value = g ? g.name : '';
-  $('group-color').value = g ? g.color : '#f97316';
+  $('group-title').textContent = groupEdit.groupId ? 'Editar grupo' : 'Novo grupo de abas';
+  $('group-name').value = groupEdit.name || '';
+  $('group-color').value = groupEdit.color || '#f97316';
   $('group-modal').hidden = false;
   $('group-name').focus();
 }
-const closeGroupModal = () => { $('group-modal').hidden = true; groupEdit = null; };
+const closeGroupModal = () => {
+  $('group-modal').hidden = true; groupEdit = null;
+  if (modalMode) window.orion.closeModal();
+};
 
 function listItem(title, sub, actions) {
   const row = el('div', 'row');
@@ -214,20 +275,40 @@ function renderDrawer() {
       body.append(row);
     }
   } else if (drawer === 'extensions') {
-    body.append(el('p', 'note', 'Instale pela Chrome Web Store (cole a URL ou o ID) ou por arquivo .crx/.zip. ' +
+    const errText = e => 'Não deu: ' + String(e.message || e).replace(/^Error invoking remote method '[^']+': Error: /, '');
+    body.append(el('p', 'note', 'Jeito fácil: abra a loja, entre na página da extensão e clique em “Instalar no Orion” na faixa que aparece no topo. ' +
+      'Também dá para colar o endereço da página dela ou instalar por arquivo .crx/.zip. ' +
       'Aviso honesto: o motor suporta parte das extensões do Chrome — algumas (principalmente as que dependem de APIs exclusivas do Chrome) podem não funcionar.'));
+    const storeRow = el('div', 'row');
+    storeRow.append(actBtn('🛒 Abrir a Chrome Web Store', () => window.orion.openExtensionStore().then(render),
+      'Abre a loja numa aba deste perfil'));
+    body.append(storeRow);
+    if (s.storeExtension) {
+      const nome = s.storeExtension.slug ? s.storeExtension.slug.replace(/-/g, ' ') : 'esta extensão';
+      body.append(el('p', 'note', 'Você está na página de “' + nome + '” na loja.'));
+      const curRow = el('div', 'row');
+      if (s.storeExtension.installed) curRow.append(el('span', 'note', '✓ Já instalada neste perfil.'));
+      else curRow.append(actBtn('Instalar esta extensão', async () => {
+        extMsg = 'Baixando e instalando…'; render(state);
+        try { render(await window.orion.installCurrentExtension()); extMsg = 'Extensão instalada neste perfil.'; }
+        catch (e) { extMsg = errText(e); }
+        render(state);
+      }, 'Instala a extensão da página aberta, neste perfil'));
+      body.append(curRow);
+    }
     const row = el('div', 'row');
     const input = el('input', 'ext-input'); input.placeholder = 'URL ou ID da extensão na Chrome Web Store';
     const install = actBtn('Instalar', async () => {
+      if (!input.value.trim()) { extMsg = 'Cole primeiro o endereço da página da extensão na loja — ou abra a loja pelo botão acima.'; render(state); return; }
       extMsg = 'Baixando e instalando…'; render(state);
       try { render(await window.orion.installExtensionStore(input.value)); extMsg = 'Extensão instalada neste perfil.'; }
-      catch (e) { extMsg = 'Não deu: ' + String(e.message || e).replace(/^Error invoking remote method '[^']+': Error: /, ''); }
+      catch (e) { extMsg = errText(e); }
       render(state);
     });
     row.append(input, install,
       actBtn('Arquivo .crx/.zip', async () => {
         try { render(await window.orion.installExtensionFile()); extMsg = 'Extensão instalada neste perfil.'; }
-        catch (e) { extMsg = 'Não deu: ' + String(e.message || e).replace(/^Error invoking remote method '[^']+': Error: /, ''); }
+        catch (e) { extMsg = errText(e); }
         render(state);
       }));
     body.append(row);
@@ -276,6 +357,7 @@ function renderDrawer() {
 }
 
 function openModal(profile) {
+  if (!modalMode) { window.orion.openProfileModal(profile ? profile.id : null); return; }
   editingId = profile ? profile.id : null;
   $('modal-title').textContent = profile ? 'Editar perfil' : 'Novo perfil';
   $('modal-name').value = profile ? profile.name : '';
@@ -286,10 +368,14 @@ function openModal(profile) {
   $('modal').hidden = false;
   $('modal-name').focus();
 }
-const closeModal = () => { $('modal').hidden = true; };
+const closeModal = () => {
+  $('modal').hidden = true; editingId = null;
+  if (modalMode) window.orion.closeModal(); // remove a view e restaura a tela
+};
 
 $('add-profile').onclick = () => openModal(null);
 $('modal-cancel').onclick = closeModal;
+$('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });
 $('modal-form').onsubmit = (e) => {
   e.preventDefault();
   const name = $('modal-name').value.trim() || 'Perfil';
@@ -301,9 +387,11 @@ $('modal-delete').onclick = () => {
   if ($('modal-warn').hidden) { $('modal-warn').hidden = false; $('modal-delete').textContent = 'Confirmar exclusão'; return; }
   window.orion.deleteProfile(editingId).then(s => { closeModal(); render(s); });
 };
+$('store-btn').onclick = () => window.orion.openExtensionStore().then(render);
 $('add-tab').onclick = () => window.orion.addTab().then(render);
 $('add-group').onclick = () => openGroupModal({});
 $('group-cancel').onclick = closeGroupModal;
+$('group-modal').addEventListener('click', (e) => { if (e.target === $('group-modal')) closeGroupModal(); });
 $('group-form').onsubmit = (e) => {
   e.preventDefault();
   const name = $('group-name').value.trim() || 'Grupo';
@@ -327,13 +415,16 @@ $('address').addEventListener('keydown', (e) => {
 for (const b of document.querySelectorAll('#toolbar button'))
   b.onclick = () => window.orion.toggleDrawer(b.dataset.drawer).then(render);
 
-function openFind() {
+function openFind() { // só abre com Ctrl+F (ou menu Buscar na página)
   $('find-row').hidden = false; syncChromeHeight();
+  window.orion.setFindOpen(true).catch(() => {});
   $('find-input').focus(); $('find-input').select();
 }
-function closeFind() {
-  $('find-row').hidden = true; syncChromeHeight();
-  window.orion.stopFind().then(render);
+function closeFind() { // X e Esc: fecha, limpa contador e o destaque na página
+  if ($('find-row').hidden) return;
+  $('find-row').hidden = true; $('find-count').textContent = '';
+  $('find-input').blur(); syncChromeHeight();
+  window.orion.stopFind().then(render).catch(() => {});
 }
 $('find-input').addEventListener('input', () => window.orion.find($('find-input').value, true).then(render));
 $('find-input').addEventListener('keydown', (e) => {
@@ -343,6 +434,7 @@ $('find-input').addEventListener('keydown', (e) => {
 $('find-next').onclick = () => window.orion.find($('find-input').value, true).then(render);
 $('find-prev').onclick = () => window.orion.find($('find-input').value, false).then(render);
 $('find-close').onclick = closeFind;
+$('find-row').hidden = true;
 
 document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
@@ -351,14 +443,17 @@ document.addEventListener('keydown', (e) => {
   else if (mod && k === 'l') { e.preventDefault(); $('address').focus(); $('address').select(); }
   else if (mod && k === 'f') { e.preventDefault(); openFind(); }
   else if (mod && k === 'd') { e.preventDefault(); window.orion.toggleBookmark().then(render); }
-  else if (e.key === 'Escape') { closeModal(); closeGroupModal();
-    if (drawerMode) window.orion.closeDrawer();
+  else if (e.key === 'Escape') {
+    if (modalMode === 'profile') closeModal();
+    else if (modalMode === 'group') closeGroupModal();
+    else if (drawerMode) window.orion.closeDrawer();
     else if (!$('find-row').hidden) closeFind(); }
 });
 window.orion.onShortcut((k) => {
   if (k === 'l') { $('address').focus(); $('address').select(); }
   else if (k === 'f') openFind();
   else if (k === 'd') window.orion.toggleBookmark().then(render);
+  else if (k === 'escape') closeFind(); // Esc com foco na página (motor avisa)
 });
 
 // Menu principal ☰ — desenho próprio Orion, teclado e foco visível.
@@ -391,6 +486,7 @@ function toggleMainMenu(force) {
     item('🕘 Histórico', openDrawer('history')),
     item('⬇ Downloads', openDrawer('downloads')),
     item('🧩 Extensões', openDrawer('extensions')),
+    item('🛒 Loja de extensões', () => window.orion.openExtensionStore().then(render)),
     item('⚙ Configurações do perfil', openDrawer('settings')),
     el('hr'),
     item('Zoom: ' + Math.round((s.zoom || 1) * 100) + '%  (+ / − / 100%)', () => {}, ''),
@@ -417,3 +513,11 @@ document.addEventListener('keydown', (e) => {
 
 window.orion.onState(render);
 window.orion.getState().then(render);
+// View do modal: abre o formulário pedido, já preenchido quando é edição.
+if (modalMode === 'profile') {
+  const id = urlParams.get('id');
+  openModal(id ? { id, name: urlParams.get('name') || '', color: urlParams.get('color') || '#f97316' } : null);
+} else if (modalMode === 'group') {
+  openGroupModal({ groupId: urlParams.get('groupId') || null, tabId: urlParams.get('tabId') || null,
+    name: urlParams.get('name') || '', color: urlParams.get('color') || '#f97316' });
+}

@@ -27,7 +27,8 @@ button:disabled { opacity: .35; cursor: default; }
 #find-row input { flex: 1; height: 34px; border-radius: 17px; border: 1px solid #57407f;
   background: #100b1d; color: #fff; padding: 0 14px; }
 #find-count { color: #c9b8ff; min-width: 48px; text-align: center; }
-#find-row[hidden], #drawer[hidden] { display: none; }
+#find-row[hidden] { display: none !important; } /* X/Esc fecham de verdade: display:flex da linha não vence o hidden */
+#drawer[hidden] { display: none; }
 #drawer { border-top: 1px solid #57407f; padding-top: 8px; }
 .drawer-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .drawer-body { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
@@ -109,3 +110,25 @@ body.drawer-mode #drawer { display: block; height: 100vh; overflow-y: auto; bord
   border-right: 2px solid #8b5cf6; }
 body.drawer-mode .drawer-body { max-height: none; overflow: visible; }
 body.drawer-mode .row-main { min-width: 0; }
+
+/* Modal em view própria no topo da página: fundo translúcido (a página
+   continua visível atrás), formulário claro e funcional. Cancelar/concluir
+   remove a view — nada fica escurecido. */
+body.modal-mode { background: transparent; }
+body.modal-mode #chrome, body.modal-mode #sidebar, body.modal-mode #toolbar,
+body.modal-mode #drawer, body.modal-mode #main-menu { display: none; }
+body.modal-mode #modal, body.modal-mode #group-modal { background: rgba(5,2,12,.55); }
+body.modal-mode #modal-form, body.modal-mode #group-form {
+  background: #2c1a52; color: #fff; box-shadow: 0 24px 70px rgba(0,0,0,.65); }
+
+/* Faixa "Instalar no Orion" na página de extensão da loja */
+#store-banner { display: flex; align-items: center; gap: 10px; min-height: 44px;
+  padding: 6px 10px; border-radius: 11px; background: linear-gradient(90deg, #3b2566, #123a44);
+  border: 1px solid #06b6d4; }
+#store-banner[hidden] { display: none; }
+#store-banner .banner-icon { font-size: 20px; }
+#store-banner .banner-text { flex: 1; font-size: 14px; }
+#store-banner .banner-install { background: #f97316; border-color: #f97316; color: #1c0f02;
+  font-weight: 800; min-height: 40px; padding: 8px 18px; }
+#store-banner .banner-close { padding: 4px 10px; }
+#store-btn { font-weight: 700; }
