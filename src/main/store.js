@@ -3,23 +3,28 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { sanitizeIconUrl } = require('./lib');
 
 const COLORS = ['#8b5cf6', '#f97316', '#06b6d4', '#22c55e', '#ec4899', '#eab308', '#3b82f6', '#ef4444'];
 const HOME = 'about:blank';
 
 function newId() { return crypto.randomUUID().replace(/-/g, '').slice(0, 16); }
 
-function makeTab(url) {
-  return { id: newId(), url: url || HOME, title: 'Nova aba', zoom: 1, lastActiveAt: Date.now(), pinned: false, groupId: null };
+// Cada aba pertence a UM perfil (profileId): várias abas de perfis diferentes
+// ficam abertas lado a lado, cada uma na sessão/login do seu perfil.
+function makeTab(url, profileId) {
+  return { id: newId(), profileId: profileId || null, url: url || HOME, title: 'Nova aba', zoom: 1,
+    lastActiveAt: Date.now(), pinned: false, groupId: null, favicon: null, icon: null };
 }
 function makeGroup(name, color) {
   return { id: newId(), name: String(name || 'Grupo').slice(0, 40),
     color: /^#[0-9a-f]{6}$/i.test(color || '') ? color : COLORS[1], collapsed: false };
 }
 function makeProfile(name, color) {
-  const tab = makeTab();
+  const id = newId();
+  const tab = makeTab(HOME, id);
   return {
-    id: newId(),
+    id,
     name: String(name || 'Perfil').slice(0, 40),
     color: /^#[0-9a-f]{6}$/i.test(color || '') ? color : COLORS[0],
     createdAt: Date.now(),
@@ -30,7 +35,7 @@ function makeProfile(name, color) {
 }
 function defaultState() {
   const p = makeProfile('Principal', COLORS[0]);
-  return { version: 3, profiles: [p], activeProfileId: p.id, downloads: [], settings: { verticalTabs: false }, update: { autoUpdate: true, postponedUntil: 0, failedVersion: '', failedAt: 0 } };
+  return { version: 4, profiles: [p], activeProfileId: p.id, tabOrder: [p.tabs[0].id], downloads: [], settings: { verticalTabs: false }, update: { autoUpdate: true, postponedUntil: 0, failedVersion: '', failedAt: 0 } };
 }
 function sanitize(state) {
   if (!state || !Array.isArray(state.profiles) || !state.profiles.length) return defaultState();
@@ -39,11 +44,13 @@ function sanitize(state) {
   for (const p of state.profiles) {
     p.name = String(p.name || 'Perfil').slice(0, 40);
     if (!/^#[0-9a-f]{6}$/i.test(p.color || '')) p.color = COLORS[0];
-    if (!Array.isArray(p.tabs) || !p.tabs.length) p.tabs = [makeTab()];
+    if (!Array.isArray(p.tabs)) p.tabs = [];
     p.tabs = p.tabs.filter(t => t && t.id).map(t => ({
-      id: String(t.id), url: String(t.url || HOME).slice(0, 4096), title: String(t.title || 'Nova aba').slice(0, 200),
+      id: String(t.id), profileId: p.id, // dono é o perfil onde a aba está guardada
+      url: String(t.url || HOME).slice(0, 4096), title: String(t.title || 'Nova aba').slice(0, 200),
       zoom: Math.min(3, Math.max(0.25, Number(t.zoom) || 1)), lastActiveAt: Number(t.lastActiveAt) || Date.now(), pinned: !!t.pinned,
       groupId: t.groupId ? String(t.groupId).slice(0, 64) : null,
+      favicon: sanitizeIconUrl(t.favicon), icon: sanitizeIconUrl(t.icon),
     }));
     const list = (v, max) => Array.isArray(v) ? v.slice(0, max) : [];
     p.bookmarks = list(p.bookmarks, 2000).filter(b => b && b.url).map(b => ({ url: String(b.url).slice(0,4096), title: String(b.title||b.url).slice(0,200), at: Number(b.at)||0 }));
@@ -58,16 +65,26 @@ function sanitize(state) {
     const gids = new Set(p.groups.map(g => g.id));
     for (const t of p.tabs) if (t.groupId && !gids.has(t.groupId)) t.groupId = null;
     p.groups = p.groups.filter(g => p.tabs.some(t => t.groupId === g.id));
-    if (!p.tabs.some(t => t.id === p.activeTabId)) p.activeTabId = p.tabs[0].id;
+    if (!p.tabs.some(t => t.id === p.activeTabId)) p.activeTabId = p.tabs.length ? p.tabs[0].id : null;
   }
   if (!state.profiles.some(p => p.id === state.activeProfileId)) state.activeProfileId = state.profiles[0].id;
+  // Ordem global da barra: abas de todos os perfis lado a lado.
+  if (!state.profiles.some(p => p.tabs.length)) {
+    const t = makeTab(HOME, state.profiles[0].id);
+    state.profiles[0].tabs.push(t); state.profiles[0].activeTabId = t.id;
+  }
+  const allIds = state.profiles.flatMap(p => p.tabs.map(t => t.id));
+  const idSet = new Set(allIds);
+  const order = (Array.isArray(state.tabOrder) ? state.tabOrder : []).filter(id => idSet.has(id));
+  for (const id of allIds) if (!order.includes(id)) order.push(id);
+  state.tabOrder = [...new Set(order)];
   state.downloads = Array.isArray(state.downloads) ? state.downloads.slice(0, 200).filter(d => d && d.id) : [];
   const u = state.update && typeof state.update === 'object' ? state.update : {};
   state.update = { autoUpdate: u.autoUpdate !== false, postponedUntil: Number(u.postponedUntil)||0,
     failedVersion: String(u.failedVersion||'').slice(0,30), failedAt: Number(u.failedAt)||0 };
   const st = state.settings && typeof state.settings === 'object' ? state.settings : {};
   state.settings = { verticalTabs: !!st.verticalTabs };
-  state.version = 3;
+  state.version = 4;
   return state;
 }
 
@@ -84,11 +101,35 @@ class Store {
     fs.renameSync(tmp, this.file); // atômico: nunca corrompe o estado
   }
   profile(id) { return this.state.profiles.find(p => p.id === id) || null; }
+  // Todas as abas (de todos os perfis) na ordem da barra.
+  allTabs() {
+    const byId = new Map();
+    for (const p of this.state.profiles) for (const t of p.tabs) byId.set(t.id, { profile: p, tab: t });
+    const out = [];
+    for (const id of this.state.tabOrder || []) if (byId.has(id)) { out.push(byId.get(id)); byId.delete(id); }
+    for (const v of byId.values()) out.push(v);
+    return out;
+  }
+  findTab(tabId) { return this.allTabs().find(x => x.tab.id === tabId) || null; }
+  findGroup(groupId) {
+    for (const p of this.state.profiles) { const g = p.groups.find(x => x.id === groupId); if (g) return { profile: p, group: g }; }
+    return null;
+  }
+  _pruneOrder() {
+    const ids = new Set(this.state.profiles.flatMap(p => p.tabs.map(t => t.id)));
+    this.state.tabOrder = (this.state.tabOrder || []).filter(id => ids.has(id));
+    for (const id of ids) if (!this.state.tabOrder.includes(id)) this.state.tabOrder.push(id);
+  }
+  _syncNested() {
+    const pos = new Map((this.state.tabOrder || []).map((id, i) => [id, i]));
+    for (const p of this.state.profiles) p.tabs.sort((a, b) => (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0));
+  }
   activeProfile() { return this.profile(this.state.activeProfileId); }
   // Perfis ILIMITADOS: nenhum teto aqui, de propósito.
   addProfile(name, color) {
     const p = makeProfile(name, color || COLORS[this.state.profiles.length % COLORS.length]);
     this.state.profiles.push(p);
+    this.state.tabOrder.push(p.tabs[0].id);
     this.state.activeProfileId = p.id;
     this.save();
     return p;
@@ -103,32 +144,49 @@ class Store {
     const i = this.state.profiles.findIndex(p => p.id === id);
     if (i < 0) return null;
     const [removed] = this.state.profiles.splice(i, 1);
-    if (!this.state.profiles.length) this.state.profiles.push(makeProfile('Principal', COLORS[0]));
-    if (this.state.activeProfileId === id) this.state.activeProfileId = this.state.profiles[0].id;
+    if (!this.state.profiles.length) {
+      const np = makeProfile('Principal', COLORS[0]);
+      this.state.profiles.push(np); this.state.tabOrder = [np.tabs[0].id];
+    }
+    if (this.state.activeProfileId === id) {
+      const withTab = this.allTabs()[0];
+      this.state.activeProfileId = withTab ? withTab.profile.id : this.state.profiles[0].id;
+    }
+    this._pruneOrder();
     this.save(); return removed;
   }
   setActiveProfile(id) {
     if (!this.profile(id)) return false;
     this.state.activeProfileId = id; this.save(); return true;
   }
+  // Nova aba nasce no perfil informado (o ativo, por padrão de quem chama).
   addTab(profileId, url) {
     const p = this.profile(profileId); if (!p) return null;
-    const t = makeTab(url); p.tabs.push(t); p.activeTabId = t.id; this.save(); return t;
+    const t = makeTab(url, p.id); p.tabs.push(t); p.activeTabId = t.id;
+    this.state.tabOrder.push(t.id);
+    this.save(); return t;
   }
   closeTab(profileId, tabId) {
-    const p = this.profile(profileId); if (!p) return false;
-    const i = p.tabs.findIndex(t => t.id === tabId); if (i < 0) return false;
+    const found = this.findTab(tabId); if (!found) return false;
+    const p = found.profile;
+    const i = p.tabs.findIndex(t => t.id === tabId);
     const gid = p.tabs[i].groupId;
     p.tabs.splice(i, 1);
     if (gid && !p.tabs.some(t => t.groupId === gid)) p.groups = p.groups.filter(g => g.id !== gid);
-    if (!p.tabs.length) p.tabs.push(makeTab());
-    if (p.activeTabId === tabId) p.activeTabId = p.tabs[Math.min(i, p.tabs.length - 1)].id;
+    if (p.activeTabId === tabId)
+      p.activeTabId = p.tabs.length ? p.tabs[Math.min(i, p.tabs.length - 1)].id : null;
+    // Perfil pode ficar sem abas; só recria se não sobrar aba nenhuma no navegador.
+    if (!this.state.profiles.some(x => x.tabs.length)) {
+      const t = makeTab(HOME, p.id); p.tabs.push(t); p.activeTabId = t.id;
+    }
+    this._pruneOrder();
     this.save(); return true;
   }
   setActiveTab(profileId, tabId) {
-    const p = this.profile(profileId);
-    if (!p || !p.tabs.some(t => t.id === tabId)) return false;
-    p.activeTabId = tabId; this.save(); return true;
+    const found = this.findTab(tabId); if (!found) return false;
+    found.profile.activeTabId = tabId;
+    this.state.activeProfileId = found.profile.id; // perfil ativo = perfil da aba ativa
+    this.save(); return true;
   }
   updateTab(profileId, tabId, patch) {
     const p = this.profile(profileId); if (!p) return;
@@ -138,30 +196,50 @@ class Store {
     if (patch.zoom) t.zoom = Math.min(3, Math.max(0.25, Number(patch.zoom) || 1));
     if (patch.lastActiveAt) t.lastActiveAt = Number(patch.lastActiveAt);
     if (patch.pinned != null) t.pinned = !!patch.pinned;
+    if ('favicon' in patch) t.favicon = sanitizeIconUrl(patch.favicon);
+    if ('icon' in patch) t.icon = sanitizeIconUrl(patch.icon);
     this.save();
   }
 
   duplicateTab(profileId, tabId) {
-    const p=this.profile(profileId); const t=p&&p.tabs.find(x=>x.id===tabId); if(!t) return null;
-    const copy=makeTab(t.url); copy.title=t.title; copy.zoom=t.zoom||1;
-    p.tabs.splice(p.tabs.indexOf(t)+1,0,copy); p.activeTabId=copy.id; this.save(); return copy;
+    const found=this.findTab(tabId); if(!found) return null;
+    const { profile: p, tab: t } = found;
+    const copy=makeTab(t.url, p.id); copy.title=t.title; copy.zoom=t.zoom||1;
+    copy.favicon=t.favicon; copy.icon=t.icon; copy.groupId=t.groupId;
+    p.tabs.splice(p.tabs.indexOf(t)+1,0,copy); p.activeTabId=copy.id;
+    const oi=this.state.tabOrder.indexOf(t.id);
+    this.state.tabOrder.splice(oi<0?this.state.tabOrder.length:oi+1,0,copy.id);
+    this._syncNested();
+    this.save(); return copy;
   }
   closeOtherTabs(profileId, tabId) {
     const p=this.profile(profileId); if(!p) return [];
     const removed=p.tabs.filter(t=>t.id!==tabId && !t.pinned);
     p.tabs=p.tabs.filter(t=>t.id===tabId || t.pinned);
     if(!p.tabs.some(t=>t.id===p.activeTabId)) p.activeTabId=tabId;
+    this._pruneOrder();
     this.save(); return removed;
   }
-  moveTab(fromId, toId, tabId) {
-    const from=this.profile(fromId), to=this.profile(toId); if(!from||!to||from===to) return null;
-    const i=from.tabs.findIndex(t=>t.id===tabId); if(i<0) return null;
-    const [tab]=from.tabs.splice(i,1); const gid=tab.groupId; tab.groupId=null;
+  // Troca o perfil da aba: ela passa a viver na sessão/login do novo perfil
+  // (quem chama descarta a view e recarrega). Avatar é limpo: outra conta,
+  // outro avatar — será coletado de novo na página.
+  setTabProfile(tabId, toId) {
+    const found=this.findTab(tabId), to=this.profile(toId);
+    if(!found||!to) return null;
+    const { profile: from, tab } = found;
+    if (from===to) return tab;
+    const i=from.tabs.findIndex(t=>t.id===tabId);
+    from.tabs.splice(i,1);
+    const gid=tab.groupId; tab.groupId=null; tab.icon=null; tab.profileId=to.id;
     if (gid && !from.tabs.some(t=>t.groupId===gid)) from.groups=from.groups.filter(g=>g.id!==gid);
-    if(!from.tabs.length) from.tabs.push(makeTab());
-    if(from.activeTabId===tabId) from.activeTabId=from.tabs[0].id;
-    to.tabs.push(tab); to.activeTabId=tab.id; this.save(); return tab;
+    if (from.activeTabId===tabId)
+      from.activeTabId=from.tabs.length?from.tabs[Math.min(i,from.tabs.length-1)].id:null;
+    to.tabs.push(tab); to.activeTabId=tab.id;
+    this.state.activeProfileId=to.id;
+    this._syncNested(); // posição na barra global não muda
+    this.save(); return tab;
   }
+  moveTab(fromId, toId, tabId) { return this.setTabProfile(tabId, toId); }
   group(profileId, groupId) { const p=this.profile(profileId); return p ? p.groups.find(g=>g.id===groupId)||null : null; }
   createGroup(profileId, name, color, tabId) {
     const p=this.profile(profileId); if(!p) return null;
@@ -190,11 +268,13 @@ class Store {
     if (groupId && !p.groups.some(g=>g.id===groupId)) return false;
     const old=t.groupId; t.groupId=groupId||null;
     if (old && !p.tabs.some(x=>x.groupId===old)) p.groups=p.groups.filter(g=>g.id!==old);
-    // mantém as abas do grupo juntas na ordem da barra
+    // mantém as abas do grupo juntas na ordem global da barra
     if (t.groupId) {
-      p.tabs.splice(p.tabs.indexOf(t),1);
-      let last=-1; p.tabs.forEach((x,i)=>{ if(x.groupId===t.groupId) last=i; });
-      p.tabs.splice(last+1,0,t);
+      this.state.tabOrder=this.state.tabOrder.filter(id=>id!==t.id);
+      let last=-1;
+      this.state.tabOrder.forEach((id,i)=>{ const f=this.findTab(id); if(f&&f.tab.groupId===t.groupId) last=i; });
+      this.state.tabOrder.splice(last+1,0,t.id);
+      this._syncNested();
       const g=p.groups.find(x=>x.id===t.groupId); if(g) g.collapsed=false;
     }
     this.save(); return true;
@@ -205,8 +285,11 @@ class Store {
     const removed=p.tabs.filter(t=>t.groupId===groupId);
     p.tabs=p.tabs.filter(t=>t.groupId!==groupId);
     p.groups=p.groups.filter(g=>g.id!==groupId);
-    if(!p.tabs.length) p.tabs.push(makeTab());
-    if(!p.tabs.some(t=>t.id===p.activeTabId)) p.activeTabId=p.tabs[0].id;
+    if(!this.state.profiles.some(x=>x.tabs.length)) {
+      const t=makeTab(HOME,p.id); p.tabs.push(t);
+    }
+    if(!p.tabs.some(t=>t.id===p.activeTabId)) p.activeTabId=p.tabs.length?p.tabs[0].id:null;
+    this._pruneOrder();
     this.save(); return removed;
   }
   // Desagrupa sem fechar abas.
@@ -217,11 +300,10 @@ class Store {
     this.save(); return true;
   }
   reorderTab(profileId, tabId, targetTabId) {
-    const p=this.profile(profileId); if(!p) return false;
-    const from=p.tabs.findIndex(t=>t.id===tabId), to=p.tabs.findIndex(t=>t.id===targetTabId);
-    if(from<0||to<0||from===to) return false;
-    const [t]=p.tabs.splice(from,1);
-    p.tabs.splice(p.tabs.findIndex(x=>x.id===targetTabId),0,t);
+    if (!this.findTab(tabId) || !this.findTab(targetTabId) || tabId===targetTabId) return false;
+    this.state.tabOrder=this.state.tabOrder.filter(id=>id!==tabId);
+    this.state.tabOrder.splice(this.state.tabOrder.indexOf(targetTabId),0,tabId);
+    this._syncNested();
     this.save(); return true;
   }
   setVerticalTabs(on) { this.state.settings.verticalTabs=!!on; this.save(); return this.state.settings.verticalTabs; }
