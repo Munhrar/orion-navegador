@@ -6,7 +6,10 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const fmtBytes = (n) => !n ? '0 B' : n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB' : (n/1048576).toFixed(1) + ' MB';
 
 function syncChromeHeight() {
-  requestAnimationFrame(() => window.orion.setChromeHeight($('chrome').offsetHeight));
+  requestAnimationFrame(() => {
+    const left = document.body.classList.contains('vertical-tabs') ? 52 + 220 : 52;
+    window.orion.setChromeHeight($('chrome').offsetHeight, left);
+  });
 }
 
 function render(s) {
@@ -23,17 +26,8 @@ function render(s) {
     b.onclick = () => window.orion.setProfile(p.id).then(render);
     return b;
   }));
-  $('tabs').replaceChildren(...s.tabs.map(t => {
-    const b = el('button', 'tab' + (t.id === s.activeTabId ? ' active' : '') + (t.dormant ? ' dormant' : ''));
-    b.setAttribute('role', 'tab');
-    b.title = (t.dormant ? 'Dormente (economia de memória) — ' : '') + (t.url || '');
-    const close = el('span', 'close', '×'); close.title = 'Fechar aba';
-    close.onclick = (e) => { e.stopPropagation(); window.orion.closeTab(t.id).then(render); };
-    b.append(el('span', '', (t.pinned ? '📌 ' : '') + (t.title || t.url)), close);
-    b.oncontextmenu = (e) => { e.preventDefault(); window.orion.contextTab(t.id); };
-    b.onclick = () => window.orion.setTab(t.id).then(render);
-    return b;
-  }));
+  document.body.classList.toggle('vertical-tabs', !!s.verticalTabs);
+  renderTabs(s);
   const active = s.tabs.find(t => t.id === s.activeTabId);
   if (document.activeElement !== $('address'))
     $('address').value = active && active.url !== 'about:blank' ? active.url : '';
@@ -55,6 +49,80 @@ function render(s) {
   renderDrawer();
   syncChromeHeight();
 }
+
+
+// Abas agrupáveis: cabeçalho do grupo (nome/cor/contagem) + abas juntas;
+// recolher esconde as abas do grupo (a ativa nunca some). Arrastar aba
+// para um grupo ou sobre outra aba; menu do botão direito também agrupa.
+let dragTabId = null;
+function tabButton(s, t, group) {
+  const b = el('button', 'tab' + (t.id === s.activeTabId ? ' active' : '') + (t.dormant ? ' dormant' : '')
+    + (group ? ' in-group' : ''));
+  if (group) b.style.setProperty('--gcolor', group.color);
+  b.setAttribute('role', 'tab');
+  b.draggable = true;
+  b.title = (t.dormant ? 'Dormente (economia de memória) — ' : '') + (t.url || '')
+    + (group ? ' · Grupo: ' + group.name : '');
+  const close = el('span', 'close', '×'); close.title = 'Fechar aba';
+  close.onclick = (e) => { e.stopPropagation(); window.orion.closeTab(t.id).then(render); };
+  b.append(el('span', '', (t.pinned ? '📌 ' : '') + (t.title || t.url)), close);
+  b.oncontextmenu = (e) => { e.preventDefault(); window.orion.contextTab(t.id); };
+  b.onclick = () => window.orion.setTab(t.id).then(render);
+  b.ondragstart = (e) => { dragTabId = t.id; e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', t.id); } catch {} };
+  b.ondragend = () => { dragTabId = null; };
+  b.ondragover = (e) => { if (dragTabId && dragTabId !== t.id) { e.preventDefault(); b.classList.add('drag-over'); } };
+  b.ondragleave = () => b.classList.remove('drag-over');
+  b.ondrop = (e) => { e.preventDefault(); b.classList.remove('drag-over');
+    if (!dragTabId || dragTabId === t.id) return;
+    const dragged = s.tabs.find(x => x.id === dragTabId);
+    // soltar sobre aba de um grupo entra no grupo; senão, só reordena
+    const job = t.groupId && dragged && dragged.groupId !== t.groupId
+      ? window.orion.assignTabGroup(dragTabId, t.groupId)
+      : window.orion.reorderTab(dragTabId, t.id);
+    dragTabId = null; job.then(render); };
+  return b;
+}
+function renderTabs(s) {
+  const groups = new Map((s.groups || []).map(g => [g.id, g]));
+  const out = [], emitted = new Set();
+  for (const t of s.tabs) {
+    const g = t.groupId ? groups.get(t.groupId) : null;
+    if (g && !emitted.has(g.id)) {
+      emitted.add(g.id);
+      const members = s.tabs.filter(x => x.groupId === g.id);
+      const head = el('button', 'group-head');
+      head.title = 'Grupo ' + g.name + ' — clique para ' + (g.collapsed ? 'expandir' : 'recolher')
+        + '; botão direito para opções; arraste abas para cá';
+      head.style.borderColor = g.color;
+      const dot = el('span', 'gdot'); dot.style.background = g.color;
+      head.append(dot, el('span', '', (g.collapsed ? '▸ ' : '▾ ') + g.name),
+        el('span', 'gcount', String(members.length)));
+      head.onclick = () => window.orion.toggleGroup(g.id).then(render);
+      head.oncontextmenu = (e) => { e.preventDefault(); window.orion.contextGroup(g.id); };
+      head.ondragover = (e) => { if (dragTabId) { e.preventDefault(); head.classList.add('drag-over'); } };
+      head.ondragleave = () => head.classList.remove('drag-over');
+      head.ondrop = (e) => { e.preventDefault(); head.classList.remove('drag-over');
+        if (dragTabId) { const id = dragTabId; dragTabId = null;
+          window.orion.assignTabGroup(id, g.id).then(render); } };
+      out.push(head);
+    }
+    if (g && g.collapsed && t.id !== s.activeTabId) continue;
+    out.push(tabButton(s, t, g));
+  }
+  $('tabs').replaceChildren(...out);
+}
+let groupEdit = null; // { groupId } renomear | { tabId } novo com a aba | {} novo
+function openGroupModal(info) {
+  groupEdit = info || {};
+  const g = groupEdit.groupId && state ? (state.groups || []).find(x => x.id === groupEdit.groupId) : null;
+  $('group-title').textContent = g ? 'Editar grupo' : 'Novo grupo de abas';
+  $('group-name').value = g ? g.name : '';
+  $('group-color').value = g ? g.color : '#f97316';
+  $('group-modal').hidden = false;
+  $('group-name').focus();
+}
+const closeGroupModal = () => { $('group-modal').hidden = true; groupEdit = null; };
 
 function listItem(title, sub, actions) {
   const row = el('div', 'row');
@@ -140,6 +208,13 @@ function renderDrawer() {
     chk.onchange = () => window.orion.setTrackerBlocking(chk.checked).then(render);
     label.append(chk, el('span', '', 'Bloquear rastreadores conhecidos neste perfil (lista embutida)'));
     body.append(label);
+    const vlabel = el('label', 'check');
+    const vchk = el('input'); vchk.type = 'checkbox'; vchk.checked = !!s.verticalTabs;
+    vchk.onchange = () => window.orion.setVerticalTabs(vchk.checked).then(render);
+    vlabel.append(vchk, el('span', '', 'Abas verticais (trilho lateral com os grupos)'));
+    body.append(vlabel);
+    body.append(el('p', 'note', 'Grupos de abas: botão "▦ Grupo", botão direito numa aba ou arrastar a aba para um grupo. ' +
+      'Cada perfil tem os próprios grupos.'));
     const upd = s.update;
     let updText = 'Atualização: ainda não verificada.';
     if (upd) {
@@ -191,6 +266,18 @@ $('modal-delete').onclick = () => {
   window.orion.deleteProfile(editingId).then(s => { closeModal(); render(s); });
 };
 $('add-tab').onclick = () => window.orion.addTab().then(render);
+$('add-group').onclick = () => openGroupModal({});
+$('group-cancel').onclick = closeGroupModal;
+$('group-form').onsubmit = (e) => {
+  e.preventDefault();
+  const name = $('group-name').value.trim() || 'Grupo';
+  const color = $('group-color').value;
+  const job = groupEdit && groupEdit.groupId
+    ? window.orion.renameGroup(groupEdit.groupId, name, color)
+    : window.orion.createGroup(name, color, groupEdit ? groupEdit.tabId : null);
+  job.then(s => { closeGroupModal(); render(s); });
+};
+window.orion.onGroupEdit((info) => openGroupModal(info || {}));
 $('back').onclick = () => window.orion.back().then(render);
 $('forward').onclick = () => window.orion.forward().then(render);
 $('reload').onclick = () => window.orion.reload().then(render);
@@ -228,7 +315,7 @@ document.addEventListener('keydown', (e) => {
   else if (mod && k === 'l') { e.preventDefault(); $('address').focus(); $('address').select(); }
   else if (mod && k === 'f') { e.preventDefault(); openFind(); }
   else if (mod && k === 'd') { e.preventDefault(); window.orion.toggleBookmark().then(render); }
-  else if (e.key === 'Escape') { closeModal(); if (!$('find-row').hidden) closeFind(); }
+  else if (e.key === 'Escape') { closeModal(); closeGroupModal(); if (!$('find-row').hidden) closeFind(); }
 });
 window.orion.onShortcut((k) => {
   if (k === 'l') { $('address').focus(); $('address').select(); }
@@ -256,6 +343,9 @@ function toggleMainMenu(force) {
     item('Nova aba', () => window.orion.addTab().then(render), 'Ctrl+T'),
     item('Nova janela', () => window.orion.newWindow(), 'Ctrl+N'),
     item('Novo perfil (sem limite)', () => openModal(null)),
+    item('Novo grupo de abas', () => openGroupModal({})),
+    item((s.verticalTabs ? '✓ ' : '') + 'Abas verticais',
+      () => window.orion.setVerticalTabs(!s.verticalTabs).then(render)),
     el('hr'),
     item('★ Favoritos', openDrawer('bookmarks')),
     item('🕘 Histórico', openDrawer('history')),

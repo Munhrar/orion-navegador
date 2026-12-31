@@ -25,6 +25,7 @@
     <button id="zoom-in" title="Aumentar zoom" aria-label="Aumentar zoom">+</button>
     <div id="tabs" role="tablist" aria-label="Abas"></div>
     <button id="add-tab" title="Nova aba (Ctrl+T)">+</button>
+    <button id="add-group" title="Novo grupo de abas">▦ Grupo</button>
     <button id="main-menu-btn" title="Menu do Orion" aria-label="Menu do Orion" aria-haspopup="menu">☰</button>
   </div>
   <div id="find-row" hidden>
@@ -56,6 +57,18 @@
       <span class="spacer"></span>
       <button type="button" id="modal-cancel">Cancelar</button>
       <button type="submit" id="modal-save">Salvar</button>
+    </div>
+  </form>
+</div>
+<div id="group-modal" hidden>
+  <form id="group-form">
+    <h2 id="group-title">Grupo de abas</h2>
+    <label>Nome <input id="group-name" maxlength="40" required></label>
+    <label>Cor <input id="group-color" type="color" value="#f97316"></label>
+    <div class="modal-actions">
+      <span class="spacer"></span>
+      <button type="button" id="group-cancel">Cancelar</button>
+      <button type="submit" id="group-save">Salvar</button>
     </div>
   </form>
 </div>
