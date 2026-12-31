@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld('orion', {
   openProfileModal: (id, action) => inv('ui:open-profile-modal', { id: id || null, action: action || 'edit' }),
   openGroupModal: (info) => inv('ui:open-group-modal', info || {}),
   closeModal: () => inv('ui:close-modal'),
+  modalReady: () => inv('ui:modal-ready'),
   openMenu: (kind) => inv('ui:open-menu', { kind }),
   contextTab: (tabId) => inv('menu:tab', { tabId }),
   contextGroup: (groupId) => inv('menu:group', { groupId }),

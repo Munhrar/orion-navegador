@@ -155,9 +155,13 @@ function buildInstallScript({ platform, installer, exePath, pid, appImagePath, l
   if (platform === 'win32') {
     const isMsi = installer.toLowerCase().endsWith('.msi');
     const installerName = path.win32.basename(installer).replace(/\.exe$/i, '');
+    // ArgumentList em array é juntado com espaços SEM aspas: caminho com
+    // espaço (userData "...\Orion Navegador\updates\...msi") quebrava o
+    // msiexec, que abria a ajuda em vez de instalar. Aspas embutidas aqui.
+    const msiLog = path.win32.join(path.win32.dirname(installer), 'msiexec.log');
     const run = isMsi
-      ? `$p = Start-Process msiexec.exe -ArgumentList '/i', ${psQuote(installer)}, '/qn', '/norestart' -PassThru; $p.WaitForExit(); $code = $p.ExitCode; Log ('msiexec saiu com ' + $code)`
-      : `$p = Start-Process ${psQuote(installer)} -ArgumentList '/S' -PassThru; $p.WaitForExit(); $code = $p.ExitCode; Log ('instalador saiu com ' + $code)`;
+      ? `$p = Start-Process msiexec.exe -ArgumentList ('/i "' + ${psQuote(installer)} + '" /qn /norestart /L*v "' + ${psQuote(msiLog)} + '"') -PassThru; $p.WaitForExit(); $code = $p.ExitCode; Log ('msiexec saiu com ' + $code)`
+      : `$p = Start-Process -FilePath ${psQuote(installer)} -ArgumentList '/S' -PassThru; $p.WaitForExit(); $code = $p.ExitCode; Log ('instalador saiu com ' + $code)`;
     return [
       `$ErrorActionPreference = 'Continue'`,
       `$log = ${psQuote(log)}`,

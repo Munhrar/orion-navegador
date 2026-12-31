@@ -7,21 +7,22 @@ const http = require('http');
 const { Store, normalizeUrl, duplicateProfileCleanup, isProfileEmpty } = require('./store');
 const { isTrackerUrl, parseExtensionId, detectStoreExtension, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard,
   isMuseUrl, chooseAvatarCandidate, AVATAR_PROBE_SCRIPT, computeLayout,
-  chromeUserAgent, chromeClientHints, chromeMajor } = require('./lib');
+  chromeUserAgent, chromeClientHints, chromeMajor, duplicateDesktopShortcuts } = require('./lib');
 const { PANELS } = require('./panels');
 const { checkForUpdate, downloadUpdate, verifyInstaller, installKind, decideAutoUpdate, launchInstaller, CHECK_INTERVAL_MS, POSTPONE_MS } = require('./updater');
 
 const ROOT = path.join(__dirname, '..', '..');
-const SIDEBAR_W = 76;
+const SIDEBAR_W = 56; // painéis só com ícone (44px), sem texto
 const PANEL_W = 420;
 const DORMANT_MS = 10 * 60 * 1000;
 let win = null, store = null;
 const windows = new Set();
-let chromeH = 104, contentLeft = SIDEBAR_W, openPanelId = null, openDrawerId = null, updateInfo = null, findResult = null, findOpen = false;
+let chromeH = 102, contentLeft = SIDEBAR_W, openPanelId = null, openDrawerId = null, updateInfo = null, findResult = null, findOpen = false;
 let splitTabId = null;
 let drawerView = null;  // gaveta (favoritos/histórico/...) em view própria, ao lado da página
 let modalView = null;   // modal (perfil/grupo/menu) em view própria NO TOPO de tudo
 let modalKind = null;
+let modalWatchdog = null; // modal que não confirma renderização é removido (nunca trava a tela)
 const views = new Map();       // tabId -> WebContentsView
 const panelViews = new Map();  // panelId -> WebContentsView (sob demanda)
 const configured = new Set();
@@ -262,6 +263,7 @@ function setDrawer(name) {
 // aparece claro sobre a página; cancelar/concluir remove a view e o layout
 // volta exatamente ao que era (página/painel/gaveta intactos).
 function closeModalView() {
+  if (modalWatchdog) { clearTimeout(modalWatchdog); modalWatchdog = null; }
   if (!modalView) return;
   const view = modalView; modalView = null; modalKind = null;
   for (const w of windows) { try { w.contentView.removeChildView(view); } catch {} }
@@ -273,8 +275,8 @@ function openModalView(kind, params) {
   if (!win || win.isDestroyed()) return;
   if (modalView && !modalView.webContents.isDestroyed()) {
     if (modalKind === kind && (kind === 'menu' || kind === 'settings')) { closeModalView(); return; } // alterna
-    if (modalKind === 'menu' || modalKind === 'settings') closeModalView(); // menu/config dá lugar ao formulário
-    else { modalView.webContents.focus(); return; }
+    // Qualquer modal anterior sai: modal invisível/travado nunca bloqueia o próximo nem a tela.
+    closeModalView();
   }
   modalKind = kind;
   modalView = new WebContentsView({ webPreferences: {
@@ -289,6 +291,18 @@ function openModalView(kind, params) {
   modalView.webContents.once('did-finish-load', () => {
     if (modalView && !modalView.webContents.isDestroyed()) modalView.webContents.focus();
   });
+  // Rede de segurança: Esc fecha no processo principal (mesmo se o renderer
+  // do modal travar), e modal sem confirmação de renderização em 4s é
+  // removido — a interface nunca fica refém de uma view invisível.
+  modalView.webContents.on('before-input-event', (_e, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape') { _e.preventDefault(); closeModalView(); }
+  });
+  modalView.webContents.on('render-process-gone', () => closeModalView());
+  modalView.webContents.on('unresponsive', () => closeModalView());
+  modalView.webContents.on('did-fail-load', () => closeModalView());
+  if (modalWatchdog) clearTimeout(modalWatchdog);
+  const watchdogView = modalView;
+  modalWatchdog = setTimeout(() => { if (modalView === watchdogView) closeModalView(); }, 4000);
   modalView.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'),
     { query: { modal: kind, ...(params || {}) } }).catch(() => closeModalView());
   layout(); scheduleLayout();
@@ -889,11 +903,20 @@ async function deleteProfileFully(pid) {
   for (const t of p.tabs) discardView(t.id);
   if (splitTabId && p.tabs.some(t => t.id === splitTabId)) splitTabId = null;
   store.deleteProfile(pid);
+  // Limpeza com prazo: clearStorageData/rm em arquivo travado (Windows)
+  // pendurava a exclusão e o modal nunca fechava — tela travada. Estado já
+  // mudou acima; a limpeza roda com timeout e nunca segura a interface.
+  const comPrazo = (promessa, ms) => Promise.race([
+    Promise.resolve(promessa).catch(() => {}),
+    new Promise(r => setTimeout(r, ms))]);
   try {
     const ses = session.fromPartition(partitionOf(pid));
-    await ses.clearStorageData(); await ses.clearCache();
-    fs.rmSync(path.join(app.getPath('userData'), 'Partitions', 'perfil-' + pid), { recursive: true, force: true });
-    fs.rmSync(path.join(app.getPath('userData'), 'extensoes', pid), { recursive: true, force: true });
+    await comPrazo(ses.clearStorageData(), 2000);
+    await comPrazo(ses.clearCache(), 2000);
+    await comPrazo(fs.promises.rm(path.join(app.getPath('userData'), 'Partitions', 'perfil-' + pid),
+      { recursive: true, force: true, maxRetries: 2, retryDelay: 200 }), 3000);
+    await comPrazo(fs.promises.rm(path.join(app.getPath('userData'), 'extensoes', pid),
+      { recursive: true, force: true, maxRetries: 2, retryDelay: 200 }), 3000);
   } catch { /* já limpo */ }
   configured.delete(pid);
   return true;
@@ -977,7 +1000,7 @@ function registerIpc() {
   });
   on('state:get', () => publicState());
   on('ui:chrome-height', ({ height, left }) => {
-    chromeH = Math.min(600, Math.max(60, Number(height) || 104));
+    chromeH = Math.min(600, Math.max(60, Number(height) || 102));
     contentLeft = Math.min(420, Math.max(SIDEBAR_W, Number(left) || SIDEBAR_W));
     layout(); return publicState(); });
   on('profile:name-check', ({ name, id }) => store.profileNameCheck(str(name, 40) || 'Perfil', str(id, 64) || null));
@@ -1004,11 +1027,12 @@ function registerIpc() {
   });
   on('profile:rename', ({ id, name, color }) => { store.renameProfile(str(id, 64), str(name, 40), str(color, 7)); pushState(); return publicState(); });
   on('profile:delete', async ({ id }) => {
+    closeModalView(); // modal sai já; limpeza com prazo não segura a tela
     await deleteProfileFully(str(id, 64));
     const next = store.openTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id);
     return publicState();
   });
-  on('profile:close', ({ id }) => { closeProfileFully(str(id, 64)); return publicState(); });
+  on('profile:close', async ({ id }) => { await closeProfileFully(str(id, 64)); return publicState(); });
   on('profile:reopen', ({ id }) => { const p = store.reopenProfile(str(id, 64));
     if (p) activateTab(p.id, p.activeTabId); return publicState(); });
   on('settings:startup', ({ mode, urls }) => { store.setStartup(str(mode, 16),
@@ -1135,6 +1159,7 @@ function registerIpc() {
       : { tabId: str(tabId, 64) });
     return publicState(); });
   on('ui:close-modal', () => { closeModalView(); return publicState(); });
+  on('ui:modal-ready', () => { if (modalWatchdog) { clearTimeout(modalWatchdog); modalWatchdog = null; } return publicState(); });
   on('ui:open-menu', ({ kind }) => {
     openModalView('menu', { kind: ['file', 'help', 'main'].includes(kind) ? kind : 'main' });
     return publicState(); });
@@ -1204,13 +1229,18 @@ async function runSmoke() {
       + " const tabs = document.getElementById('tabs');"
       + " const modelo = tabs.querySelector('.tab');"
       + " for (let i = 0; modelo && i < 11; i++) tabs.append(modelo.cloneNode(true));"
-      + " const t = r('tabs'), row = r('tabs-row'), nav = r('nav-row'), prof = r('profiles-row');"
+      + " const t = r('tabs'), nav = r('nav-row'), prof = r('profiles-row');"
       + " const primeira = tabs.querySelector('.tab').getBoundingClientRect();"
-      + " return { ordem: prof.bottom <= row.top + 1 && row.bottom <= nav.top + 1,"
-      + " largura: t.width, linha: row.width, semScroll: tabs.scrollWidth <= tabs.clientWidth + 1,"
+      + " const navKids = [...document.getElementById('nav-row').children].map(e => e.id);"
+      + " return { ordem: prof.bottom <= nav.top + 1 && nav.top - prof.bottom <= 8,"
+      + " mesmaLinha: Math.abs(r('profiles').top - t.top) <= 2,"
+      + " soMenu: navKids.join(',') === 'back,forward,reload,address,main-menu-btn',"
+      + " semMarca: !document.getElementById('brand') && !document.getElementById('add-profile')"
+      + " && !document.getElementById('add-group'),"
+      + " largura: t.width, linha: prof.width, semScroll: tabs.scrollWidth <= tabs.clientWidth + 1,"
       + " abaMin: primeira.width, addDepois: r('add-tab').left >= t.right - 1 }; })()");
-    const headOk = head.ordem && head.semScroll && head.addDepois
-      && head.largura > head.linha * 0.6 && head.abaMin >= 70;
+    const headOk = head.ordem && head.mesmaLinha && head.soMenu && head.semMarca
+      && head.semScroll && head.addDepois && head.abaMin >= 70;
     openModalView('profile', {});
     await wait(800);
     const info = await modalView.webContents.executeJavaScript(
@@ -1236,8 +1266,10 @@ async function runSmoke() {
     await wait(700);
     const menuInfo = modalView ? await modalView.webContents.executeJavaScript(
       "({ itens: document.querySelectorAll('#main-menu .menu-item').length,"
-      + " visivel: !document.getElementById('main-menu').hidden })") : { itens: 0, visivel: false };
-    const menuOk = menuInfo.visivel && menuInfo.itens >= 15;
+      + " cats: [...document.querySelectorAll('#main-menu .menu-head')].map(e => e.textContent).join('|'),"
+      + " visivel: !document.getElementById('main-menu').hidden })") : { itens: 0, cats: '', visivel: false };
+    const menuOk = menuInfo.visivel && menuInfo.itens >= 15
+      && menuInfo.cats === 'Guias e janelas|Perfil|Página|Ferramentas|Configurações|Ajuda';
     closeModalView(); await wait(150);
     setDrawer('extensions'); await wait(700);
     const drawerOk = !!drawerView && !drawerView.webContents.isDestroyed()
@@ -1322,6 +1354,15 @@ app.on('certificate-error', (e, _wc, url, _error, _cert, cb) => {
 });
 app.on('before-quit', () => { try { if (store) store.save(); } catch {} });
 app.whenReady().then(async () => {
+  // Limpa atalho duplicado antigo (MSI público x NSIS do usuário): só quando
+  // os dois existem; apagar o público pode exigir admin — falha é ignorada.
+  try {
+    const dup = duplicateDesktopShortcuts({ platform: process.platform, exePath: process.execPath,
+      userDesktop: app.getPath('desktop'),
+      publicDesktop: path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop'),
+      exists: f => fs.existsSync(f) });
+    for (const f of dup) fs.promises.rm(f, { force: true }).catch(() => {});
+  } catch { /* atalho é cosmético: nunca impede abrir */ }
   // Widevine (castLabs ECS): aguarda o CDM quando a API existir; sem ela, segue normal.
   try { if (electron.components && electron.components.whenReady) await electron.components.whenReady(); } catch { /* sem CDM */ }
   registerIpc(); createWindow();

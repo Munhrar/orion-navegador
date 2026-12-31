@@ -304,4 +304,21 @@ function computeLayout({ width, height, chromeH, contentLeft, panelOpen, drawerO
   };
 }
 
-module.exports = { computeLayout, chromeUserAgent, chromeClientHints, chromeMajor, sanitizeIconUrl, isMuseUrl, chooseAvatarCandidate, pickTabIcon, AVATAR_PROBE_SCRIPT, TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, detectStoreExtension, storeBanner, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };
+// Atalho duplicado na área de trabalho (print do Daniel): MSI p/ todos os
+// usuários cria em C:\Users\Public\Desktop e o NSIS por usuário em
+// %USERPROFILE%\Desktop — mesmo nome, pastas diferentes, Windows mostra os
+// dois. Se os DOIS existem, remove o que não combina com onde o app está
+// instalado (Program Files = público; senão = do usuário). Um só: não mexe
+// (nunca apaga o único atalho nem recria o que o usuário apagou).
+function duplicateDesktopShortcuts({ platform, exePath, userDesktop, publicDesktop, exists } = {}) {
+  if (platform !== 'win32' || !userDesktop || !publicDesktop) return [];
+  const name = 'Orion Navegador.lnk';
+  const user = userDesktop.replace(/[\\/]+$/, '') + '\\' + name;
+  const pub = publicDesktop.replace(/[\\/]+$/, '') + '\\' + name;
+  if (user.toLowerCase() === pub.toLowerCase()) return [];
+  const has = typeof exists === 'function' ? exists : () => false;
+  if (!has(user) || !has(pub)) return [];
+  return /^.:\\Program Files/i.test(String(exePath || '')) ? [user] : [pub];
+}
+
+module.exports = { duplicateDesktopShortcuts, computeLayout, chromeUserAgent, chromeClientHints, chromeMajor, sanitizeIconUrl, isMuseUrl, chooseAvatarCandidate, pickTabIcon, AVATAR_PROBE_SCRIPT, TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, detectStoreExtension, storeBanner, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };
