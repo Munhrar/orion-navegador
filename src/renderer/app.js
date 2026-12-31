@@ -44,17 +44,34 @@ function bindPressAction(control, action) {
 // Ícones dos produtos Orion: mesmo desenho/gradiente da marca (roxo→ciano,
 // detalhe laranja), um glifo por produto — estilo barra lateral do Brave.
 const PANEL_SVG = {
-  orion: '<svg viewBox="0 0 24 24"><defs><linearGradient id="og" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#06b6d4"/></linearGradient></defs><circle cx="12" cy="12" r="3.2" fill="#f97316"/><ellipse cx="12" cy="12" rx="10" ry="4.2" fill="none" stroke="url(#og)" stroke-width="2" transform="rotate(-24 12 12)"/></svg>',
-  merlin: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="#f97316"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l2.5 2.5M16.5 16.5L19 19M19 5l-2.5 2.5M7.5 16.5L5 19" stroke="#06b6d4" stroke-width="2" stroke-linecap="round"/></svg>',
-  pdf: '<svg viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6z" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-linejoin="round"/><path d="M14 2v5h5" fill="none" stroke="#06b6d4" stroke-width="2"/><path d="M9 17c2-4 4-4 6 0" fill="none" stroke="#f97316" stroke-width="2" stroke-linecap="round"/></svg>',
-  curriculos: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.4" fill="none" stroke="#06b6d4" stroke-width="2"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="8" r="1.2" fill="#f97316"/></svg>',
+  // Merlin Driver: marca real do projeto (M ciano->roxo, órbita e estrela,
+  // de merlin-drive/brand/merlin-driver-icon.svg), adaptada ao botão.
+  merlin: '<svg viewBox="0 0 1024 1024"><defs><linearGradient id="mbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#06112f"/><stop offset=".52" stop-color="#231f74"/><stop offset="1" stop-color="#5b218f"/></linearGradient><linearGradient id="mmark" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#22e1ff"/><stop offset=".55" stop-color="#7c8cff"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><rect width="1024" height="1024" rx="228" fill="url(#mbg)"/><path d="M159 514 A362 252 -13 1 0 736 287" fill="none" stroke="#7dd3fc" stroke-opacity=".52" stroke-width="24" stroke-linecap="round"/><path d="M312 692 V362 L512 578 L712 362 V692" fill="none" stroke="url(#mmark)" stroke-width="98" stroke-linecap="round" stroke-linejoin="round"/><path d="M756 190 L768 240 L818 252 L768 264 L756 314 L744 264 L694 252 L744 240 Z" fill="#ffffff"/></svg>',
+  // Orion PDF Edit: documento Orion com dobra, faixa PDF e lápis de edição.
+  pdf: '<svg viewBox="0 0 24 24"><path d="M6 2.5h7L18.5 8v13.5h-12.5z" fill="#2c1e4d" stroke="#8b5cf6" stroke-width="1.8" stroke-linejoin="round"/><path d="M13 2.5V8h5.5" fill="none" stroke="#06b6d4" stroke-width="1.8" stroke-linejoin="round"/><rect x="7.6" y="10.2" width="7.4" height="3.4" rx="1" fill="#f97316"/><text x="11.3" y="12.9" font-size="2.7" font-weight="800" fill="#1c0f02" text-anchor="middle" font-family="system-ui,sans-serif">PDF</text><path d="M14.8 20.8l4.7-4.7 1.7 1.7-4.7 4.7-2.3.6z" fill="#06b6d4"/></svg>',
+  // Criador de Currículos: folha com foto/perfil e linhas do currículo.
+  curriculos: '<svg viewBox="0 0 24 24"><path d="M6 2.5h8L19 7.5v14H6z" fill="#2c1e4d" stroke="#06b6d4" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 2.5v5h5" fill="none" stroke="#8b5cf6" stroke-width="1.8" stroke-linejoin="round"/><circle cx="10" cy="10.4" r="2.1" fill="none" stroke="#f97316" stroke-width="1.7"/><path d="M6.9 15.2c.7-1.7 1.8-2.5 3.1-2.5s2.4.8 3.1 2.5" fill="none" stroke="#f97316" stroke-width="1.7" stroke-linecap="round"/><path d="M15.4 9.6h1.9M15.4 12.4h1.9M8.6 18.2h6.8M8.6 20.2h4.6" stroke="#c9b8ff" stroke-width="1.6" stroke-linecap="round"/></svg>',
 };
 const fmtBytes = (n) => !n ? '0 B' : n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB' : (n/1048576).toFixed(1) + ' MB';
 
+// Aparência (Configurações): tema claro/escuro/sistema, densidade, fonte
+// e barra lateral valem na janela, gaveta e Configurações na hora.
+function applyAppearance(s) {
+  const st = (s && s.settings) || {};
+  const light = st.theme === 'light'
+    || (st.theme === 'system' && window.matchMedia
+      && window.matchMedia('(prefers-color-scheme: light)').matches);
+  document.body.classList.toggle('theme-light', !!light);
+  document.body.classList.toggle('density-compact', st.density === 'compact');
+  document.body.classList.toggle('no-sidebar', st.showSidebar === false);
+  document.documentElement.style.setProperty('--font-scale',
+    String((Number(st.fontScale) || 100) / 100));
+}
 function syncChromeHeight() {
   if (drawerMode || modalMode) return; // gaveta/modal não reportam altura
   requestAnimationFrame(() => {
-    const left = document.body.classList.contains('vertical-tabs') ? 44 + 220 : 44;
+    const side = document.body.classList.contains('no-sidebar') ? 0 : 44;
+    const left = side + (document.body.classList.contains('vertical-tabs') ? 220 : 0);
     const h = $('chrome').offsetHeight;
     document.documentElement.style.setProperty('--chrome-h', h + 'px');
     window.orion.setChromeHeight(h, left);
@@ -64,6 +81,7 @@ function syncChromeHeight() {
 function render(s) {
   if (!s || (modalMode && modalMode !== 'menu' && !settingsMode)) return;
   state = s;
+  applyAppearance(s);
   if (settingsMode) { renderSettings(s); if (window.orion.modalReady) window.orion.modalReady().catch(() => {}); return; }
   if (modalMode === 'menu') { if (!menuRendered) { menuRendered = true; toggleMenu(urlParams.get('kind') || 'main'); if (window.orion.modalReady) window.orion.modalReady().catch(() => {}); } return; }
   $('profiles').replaceChildren(...s.profiles.map(p => {
@@ -379,8 +397,16 @@ function renderDrawer() {
     body.append(el('p', 'note', 'Tudo de extensões fica aqui: abra a loja, instale a extensão da página aberta, cole URL/ID ou use um arquivo .crx/.zip. ' +
       'Na página de uma extensão também aparece a faixa “Instalar no Orion” no topo. ' +
       'Aviso honesto: o motor suporta parte das extensões do Chrome — algumas (principalmente as que dependem de APIs exclusivas do Chrome) podem não funcionar.'));
+    const searchRow = el('div', 'row');
+    const searchInput = el('input', 'ext-input ext-search');
+    searchInput.placeholder = 'Pesquisar extensão na Chrome Web Store';
+    const doSearch = () => window.orion.searchExtensionStore(searchInput.value).then(render).catch(() => {});
+    searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
+    searchRow.append(searchInput, actBtn('Pesquisar na loja', doSearch,
+      'Abre a busca da loja numa aba deste perfil; na página da extensão, use a faixa Instalar no Orion'));
+    body.append(searchRow);
     const storeRow = el('div', 'row');
-    storeRow.append(actBtn('🛒 Abrir a Chrome Web Store', () => window.orion.openExtensionStore().then(render),
+    storeRow.append(actBtn('Abrir a Chrome Web Store', () => window.orion.openExtensionStore().then(render),
       'Abre a loja numa aba deste perfil'));
     body.append(storeRow);
     if (s.storeExtension) {
@@ -465,15 +491,52 @@ function renderDrawer() {
 
 // --- Configurações (tela cheia, menu lateral estilo referência, design Orion) ---
 // Só seções que funcionam de verdade: sem Senhas/Idiomas (ainda não existem).
+// Ícones SVG próprios Orion (roxo/ciano/laranja), sem emoji.
 let settingsSection = urlParams.get('section') || 'inicio';
-let settingsDeleteId = null, settingsMsg = '';
+let settingsDeleteId = null, settingsMsg = '', confirmClearKind = null;
+let extSearchText = '', extInstallText = '';
+const svgIcon = (inner) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + inner + '</svg>';
+const SETTINGS_SVG = {
+  perfis: svgIcon('<circle cx="9" cy="8" r="3.2" fill="none" stroke="#06b6d4" stroke-width="2"/><path d="M2.8 20c1.2-3.4 3.5-5 6.2-5s5 1.6 6.2 5" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-linecap="round"/><circle cx="17.6" cy="9" r="2.5" fill="none" stroke="#f97316" stroke-width="2"/><path d="M16.4 15.3c2 .2 3.6 1.7 4.5 4.2" fill="none" stroke="#f97316" stroke-width="2" stroke-linecap="round"/>'),
+  privacidade: svgIcon('<path d="M12 2.6l7.4 2.8v6c0 4.8-3.1 8-7.4 10-4.3-2-7.4-5.2-7.4-10v-6z" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-linejoin="round"/><path d="M8.8 12.2l2.2 2.2 4.2-4.6" fill="none" stroke="#06b6d4" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="1" fill="#f97316"/>'),
+  aparencia: svgIcon('<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 2-2s-.6-1.5-.6-2.4c0-1 .8-1.6 2-1.6H18a3.6 3.6 0 0 0 3.6-3.6C21.4 6.9 17.2 3 12 3z" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-linejoin="round"/><circle cx="7.6" cy="10.4" r="1.5" fill="#06b6d4"/><circle cx="11" cy="7" r="1.5" fill="#f97316"/><circle cx="15.4" cy="9.4" r="1.5" fill="#ec4899"/>'),
+  padrao: svgIcon('<circle cx="12" cy="12" r="9" fill="none" stroke="#06b6d4" stroke-width="2"/><ellipse cx="12" cy="12" rx="4" ry="9" fill="none" stroke="#8b5cf6" stroke-width="1.8"/><path d="M3.2 9h17.6M3.2 15h17.6" stroke="#8b5cf6" stroke-width="1.8"/><circle cx="12" cy="12" r="1.4" fill="#f97316"/>'),
+  inicio: svgIcon('<path d="M3.5 11.2L12 3.8l8.5 7.4" fill="none" stroke="#8b5cf6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 9.8V20h12V9.8" fill="none" stroke="#06b6d4" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="14.6" r="2.2" fill="#f97316"/>'),
+  downloads: svgIcon('<path d="M12 3v11m0 0l-4.2-4.2M12 14l4.2-4.2" fill="none" stroke="#06b6d4" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17.5V20h16v-2.5" fill="none" stroke="#8b5cf6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="20" r="0.1" fill="#f97316"/>'),
+  // Acessibilidade no contexto do navegador: pessoa em órbita Orion
+  // (cabeça, corpo e o anel orbital da marca), não o símbolo genérico.
+  acessibilidade: svgIcon('<circle cx="12" cy="6.4" r="2.6" fill="#f97316"/><path d="M12 9.6v4.2m0 0l-3.4 5M12 13.8l3.4 5M7.6 11.4c1.5.8 3 .8 4.4.2 1.4.6 2.9.6 4.4-.2" fill="none" stroke="#06b6d4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="12" cy="13.4" rx="10" ry="3.6" fill="none" stroke="#8b5cf6" stroke-width="1.8" transform="rotate(-18 12 13.4)"/>'),
+  sistema: svgIcon('<path d="M4 15.5a8 8 0 1 1 16 0" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-linecap="round"/><path d="M12 15.5L16.6 8" stroke="#f97316" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="15.5" r="1.8" fill="#06b6d4"/><path d="M4.6 19.6h14.8" stroke="#06b6d4" stroke-width="2" stroke-linecap="round"/>'),
+  extensoes: svgIcon('<path d="M9.5 4.2a2.3 2.3 0 1 1 4.6 0V6h4.4v4.4h1.8a2.3 2.3 0 1 1 0 4.6h-1.8v4.8H6.2v-4.8H4.4a2.3 2.3 0 1 1 0-4.6h1.8V6h3.3z" fill="none" stroke="#8b5cf6" stroke-width="1.9" stroke-linejoin="round"/><circle cx="12.4" cy="13.4" r="1.5" fill="#f97316"/>'),
+  sobre: svgIcon('<circle cx="12" cy="12" r="3" fill="#f97316"/><ellipse cx="12" cy="12" rx="10" ry="4.1" fill="none" stroke="#8b5cf6" stroke-width="2" transform="rotate(-24 12 12)"/><circle cx="19.4" cy="7.6" r="1.5" fill="#06b6d4"/>'),
+};
 const SETTINGS_SECTIONS = [
-  ['perfis', '👤 Perfis'], ['privacidade', '🛡 Privacidade, pesquisa e serviços'],
-  ['aparencia', '🎨 Aparência'], ['padrao', '🌐 Navegador padrão'],
-  ['inicio', '🏠 Início, página inicial e nova guia'], ['downloads', '⬇ Downloads'],
-  ['acessibilidade', '♿ Acessibilidade'], ['sistema', '⚙ Sistema e desempenho'],
-  ['extensoes', '🧩 Extensões'], ['sobre', 'ℹ Sobre o Orion Navegador'],
+  ['perfis', 'Perfis'], ['privacidade', 'Privacidade, pesquisa e serviços'],
+  ['aparencia', 'Aparência'], ['padrao', 'Navegador padrão'],
+  ['inicio', 'Início, página inicial e nova guia'], ['downloads', 'Downloads'],
+  ['acessibilidade', 'Acessibilidade'], ['sistema', 'Sistema e desempenho'],
+  ['extensoes', 'Extensões'], ['sobre', 'Sobre o Orion Navegador'],
 ];
+function settingCheck(label, checked, onchange) {
+  const l = el('label', 'check settings-check');
+  const chk = el('input'); chk.type = 'checkbox'; chk.checked = !!checked;
+  chk.onchange = () => onchange(chk.checked);
+  l.append(chk, el('span', '', label));
+  return l;
+}
+function settingSelect(label, value, options, onchange) {
+  const row = el('div', 'row settings-select-row');
+  const sel = el('select', 'settings-select');
+  sel.setAttribute('aria-label', label);
+  for (const [v, text] of options) {
+    const o = el('option', '', text); o.value = String(v);
+    if (String(v) === String(value)) o.selected = true;
+    sel.append(o);
+  }
+  sel.onchange = () => onchange(sel.value);
+  row.append(el('span', 'settings-select-label', label), sel);
+  return row;
+}
 function renderSettings(s) {
   const page = $('settings-page'); if (!page) return;
   const oldUrls = page.querySelector('#startup-urls');
@@ -488,8 +551,10 @@ function renderSettings(s) {
       b.hidden = !!q && !b.textContent.toLocaleLowerCase('pt-BR').includes(q); };
   nav.append(search);
   for (const [id, label] of SETTINGS_SECTIONS) {
-    const b = el('button', 'settings-nav-item' + (settingsSection === id ? ' active' : ''), label);
-    b.onclick = () => { settingsSection = id; settingsMsg = ''; renderSettings(state); };
+    const b = el('button', 'settings-nav-item' + (settingsSection === id ? ' active' : ''));
+    const icon = el('span', 'settings-icon'); icon.innerHTML = SETTINGS_SVG[id] || '';
+    b.append(icon, el('span', '', label));
+    b.onclick = () => { settingsSection = id; settingsMsg = ''; confirmClearKind = null; renderSettings(state); };
     nav.append(b);
   }
   const close = el('button', 'settings-close', '× Fechar');
@@ -500,8 +565,20 @@ function renderSettings(s) {
     if (title) c.append(el('h3', '', title)); body.append(c); return c; };
   const note = (c, t) => c.append(el('p', 'note', t));
   const profile = (s.allProfiles || []).find(x => x.id === s.activeProfileId);
-  body.append(el('h2', '', (SETTINGS_SECTIONS.find(x => x[0] === settingsSection) || [])[1] || 'Configurações'));
+  const st = s.settings || {};
+  const sectionLabel = (SETTINGS_SECTIONS.find(x => x[0] === settingsSection) || [])[1] || 'Configurações';
+  const h2 = el('h2', 'settings-h2');
+  const hIcon = el('span', 'settings-icon settings-icon-big');
+  hIcon.innerHTML = SETTINGS_SVG[settingsSection] || '';
+  h2.append(hIcon, el('span', '', sectionLabel));
+  body.append(h2);
   if (settingsMsg) body.append(el('p', 'settings-msg', settingsMsg));
+  const saveSettings = (patch, msg) => window.orion.updateSettings(patch)
+    .then(st2 => { if (msg) settingsMsg = msg; render(st2); })
+    .catch(() => { settingsMsg = 'Não deu para salvar. Tente de novo.'; renderSettings(state); });
+  const savePrivacy = (patch, msg) => window.orion.setPrivacy(patch)
+    .then(st2 => { if (msg) settingsMsg = msg; render(st2); })
+    .catch(() => { settingsMsg = 'Não deu para salvar. Tente de novo.'; renderSettings(state); });
 
   if (settingsSection === 'perfis') {
     const c = card('Perfis');
@@ -515,7 +592,7 @@ function renderSettings(s) {
       row.append(dot, main);
       if (p.open) row.append(actBtn('Fechar', () => window.orion.closeProfile(p.id).then(render)));
       else row.append(actBtn('Abrir', () => window.orion.reopenProfile(p.id)
-        .then(st => { window.orion.closeModal('settings'); render(st); })));
+        .then(st2 => { window.orion.closeModal('settings'); render(st2); })));
       row.append(actBtn('Editar', () => window.orion.openProfileModal(p.id, 'edit')));
       if (settingsDeleteId === p.id) {
         row.append(actBtn('Confirmar exclusão', () => { settingsDeleteId = null;
@@ -527,11 +604,11 @@ function renderSettings(s) {
     c.append(actBtn('+ Adicionar perfil', () => window.orion.openProfileModal(null, 'edit')));
   } else if (settingsSection === 'inicio') {
     const c = card('Ao inicializar');
-    const urlsValue = savedUrls ? savedUrls.value : (s.settings.startupUrls || []).join('\n');
+    const urlsValue = savedUrls ? savedUrls.value : (st.startupUrls || []).join('\n');
     const radio = (value, label) => {
       const l = el('label', 'check settings-radio');
       const r = el('input'); r.type = 'radio'; r.name = 'startup'; r.value = value;
-      r.checked = s.settings.startup === value;
+      r.checked = st.startup === value;
       r.onchange = () => window.orion.setStartup(value,
         (page.querySelector('#startup-urls') || {}).value || urlsValue).then(render);
       l.append(r, el('span', '', label)); c.append(l);
@@ -545,37 +622,109 @@ function renderSettings(s) {
     ta.value = urlsValue;
     c.append(ta);
     c.append(actBtn('Salvar sites personalizados', () => {
-      window.orion.setStartup('custom', ta.value).then(st => {
-        settingsMsg = 'Sites salvos. Eles abrem na próxima inicialização.'; render(st); }); }));
+      window.orion.setStartup('custom', ta.value).then(st2 => {
+        settingsMsg = 'Sites salvos. Eles abrem na próxima inicialização.'; render(st2); }); }));
     if (savedUrls && savedUrls.focused) ta.focus();
     const c2 = card('Página de nova guia');
-    note(c2, 'Nova guia do Orion com favoritos e recentes do perfil ' + (profile ? profile.name : '') + '.');
+    note(c2, 'Nova guia do Orion com favoritos e recentes do perfil ' + (profile ? profile.name : '')
+      + ' (ligar/desligar em Aparência).');
     c2.append(actBtn('Abrir nova guia agora', () => { window.orion.addTab().then(render);
       window.orion.closeModal('settings').catch(() => {}); })); // ação antes de fechar (idem menu …)
   } else if (settingsSection === 'privacidade') {
-    const c = card('Privacidade');
-    const l = el('label', 'check'); const chk = el('input'); chk.type = 'checkbox';
-    chk.checked = s.trackerBlocking;
-    chk.onchange = () => window.orion.setTrackerBlocking(chk.checked).then(render);
-    l.append(chk, el('span', '', 'Bloquear rastreadores conhecidos neste perfil'));
-    c.append(l);
-    note(c, 'Cada perfil tem cookies, histórico, favoritos e extensões isolados dos outros.');
-    c.append(actBtn('Limpar histórico deste perfil', () => window.orion.clearHistory()
-      .then(st => { settingsMsg = 'Histórico limpo.'; render(st); })));
+    const priv = s.privacy || {};
+    const c = card('Proteção neste perfil (' + (profile ? profile.name : '') + ')');
+    c.append(settingCheck('Bloquear rastreadores conhecidos (lista embutida)',
+      s.trackerBlocking, (on) => window.orion.setTrackerBlocking(on).then(render)));
+    c.append(settingCheck('Bloquear cookies de terceiros (de outros domínios)',
+      priv.blockThirdPartyCookies, (on) => savePrivacy({ blockThirdPartyCookies: on },
+        on ? 'Cookies de terceiros bloqueados neste perfil. Alguns logins embutidos podem pedir para desligar.'
+           : 'Cookies de terceiros permitidos neste perfil.')));
+    c.append(settingCheck('Enviar “Não rastrear” (DNT) aos sites',
+      priv.doNotTrack, (on) => savePrivacy({ doNotTrack: on })));
+    c.append(settingCheck('Limpar cookies, cache e histórico ao fechar este perfil',
+      priv.clearOnProfileClose, (on) => savePrivacy({ clearOnProfileClose: on },
+        on ? 'Ao fechar este perfil, o login dele cai e os dados de navegação são limpos.'
+           : 'Fechar o perfil volta a preservar login e dados.')));
+    note(c, 'Cada perfil tem cookies, histórico, favoritos e extensões isolados dos outros. '
+      + 'Histórico guardado: ' + (s.history || []).length + ' página(s) recentes na lista.');
+    const c2 = card('Limpar dados deste perfil');
+    const clearKinds = [
+      ['history', 'Histórico', 'Apaga só o histórico. Login e favoritos ficam.'],
+      ['cache', 'Cache', 'Apaga arquivos temporários. Login e favoritos ficam.'],
+      ['cookies', 'Cookies e dados de sites', 'Você sai dos sites deste perfil. Favoritos e extensões ficam.'],
+      ['all', 'Tudo', 'Histórico, cache, cookies e dados de sites. Você sai dos sites; favoritos e extensões ficam.'],
+    ];
+    const clearRow = el('div', 'row');
+    for (const [kind, label] of clearKinds)
+      clearRow.append(actBtn('Limpar ' + label.toLowerCase(), () => {
+        confirmClearKind = kind; settingsMsg = ''; renderSettings(state); }));
+    c2.append(clearRow);
+    const chosen = clearKinds.find(x => x[0] === confirmClearKind);
+    if (chosen) {
+      note(c2, chosen[2]);
+      const row = el('div', 'row');
+      row.append(actBtn('Confirmar: limpar ' + chosen[1].toLowerCase(), async () => {
+        confirmClearKind = null;
+        try { render(await window.orion.clearPrivacy(chosen[0]));
+          settingsMsg = chosen[1] + ' limpo neste perfil.'; renderSettings(state); }
+        catch { settingsMsg = 'Não deu para limpar. Tente de novo.'; renderSettings(state); }
+      }), actBtn('Cancelar', () => { confirmClearKind = null; renderSettings(state); }));
+      c2.append(row);
+    }
+    const c3 = card('Permissões de sites');
+    note(c3, 'Perguntar mostra um aviso antes de liberar. Bloquear nega sempre, sem aviso, neste perfil.');
+    const perms = priv.permissions || {};
+    for (const [key, label] of [['media', 'Câmera e microfone'], ['geolocation', 'Localização'],
+        ['notifications', 'Notificações'], ['clipboard-read', 'Ler a área de transferência'],
+        ['display-capture', 'Compartilhar a tela']])
+      c3.append(settingSelect(label, perms[key] || 'ask',
+        [['ask', 'Perguntar'], ['deny', 'Bloquear']],
+        (v) => savePrivacy({ permissions: { [key]: v } })));
+    const c4 = card('Pesquisa e DNS seguro');
+    c4.append(settingSelect('Buscador (endereço e nova guia)', st.searchEngine,
+      [['duckduckgo', 'DuckDuckGo (privacidade)'], ['google', 'Google'],
+       ['bing', 'Bing'], ['brave', 'Brave Search']],
+      (v) => saveSettings({ searchEngine: v })));
+    c4.append(settingSelect('DNS seguro (DoH)', st.secureDnsMode,
+      [['automatic', 'Automático (recomendado)'], ['secure', 'Sempre seguro'],
+       ['off', 'Desligado']],
+      (v) => saveSettings({ secureDnsMode: v },
+        'DNS seguro salvo. Se não valer na hora, vale na próxima abertura do Orion.')));
+    c4.append(settingSelect('Provedor do DNS seguro', st.secureDnsProvider,
+      [['cloudflare', 'Cloudflare (1.1.1.1)'], ['google', 'Google (8.8.8.8)'],
+       ['quad9', 'Quad9 (9.9.9.9)']],
+      (v) => saveSettings({ secureDnsProvider: v },
+        'Provedor salvo. Se não valer na hora, vale na próxima abertura do Orion.')));
+    note(c4, 'O DNS seguro criptografa a consulta de qual site você vai abrir, '
+      + 'para a rede não ver os domínios visitados.');
   } else if (settingsSection === 'aparencia') {
-    const c = card('Aparência');
-    const l = el('label', 'check'); const chk = el('input'); chk.type = 'checkbox';
-    chk.checked = !!s.verticalTabs;
-    chk.onchange = () => window.orion.setVerticalTabs(chk.checked).then(render);
-    l.append(chk, el('span', '', 'Abas verticais (trilho lateral com os grupos)'));
-    c.append(l);
-    note(c, 'Cor de cada perfil: Configurações > Perfis > Editar. Tema Orion escuro roxo/laranja/ciano.');
+    const c = card('Tema e layout');
+    c.append(settingSelect('Tema', st.theme,
+      [['dark', 'Escuro Orion'], ['light', 'Claro'], ['system', 'Seguir o sistema']],
+      (v) => saveSettings({ theme: v })));
+    c.append(settingSelect('Densidade', st.density,
+      [['comfortable', 'Confortável'], ['compact', 'Compacta']],
+      (v) => saveSettings({ density: v })));
+    c.append(settingSelect('Tamanho da fonte da interface', st.fontScale,
+      [[90, '90%'], [100, '100%'], [110, '110%'], [125, '125%']],
+      (v) => saveSettings({ fontScale: Number(v) })));
+    c.append(settingCheck('Mostrar a barra lateral de painéis Orion',
+      st.showSidebar !== false, (on) => saveSettings({ showSidebar: on })));
+    c.append(settingCheck('Abas verticais (trilho lateral com os grupos)',
+      !!s.verticalTabs, (on) => window.orion.setVerticalTabs(on).then(render)));
+    note(c, 'Cor de cada perfil: Configurações > Perfis > Editar. '
+      + 'Identidade Orion: roxo, ciano e laranja.');
+    const c2 = card('Página de nova guia');
+    c2.append(settingCheck('Mostrar favoritos na nova guia',
+      st.newTabBookmarks !== false, (on) => saveSettings({ newTabBookmarks: on })));
+    c2.append(settingCheck('Mostrar recentes na nova guia',
+      st.newTabRecents !== false, (on) => saveSettings({ newTabRecents: on })));
   } else if (settingsSection === 'padrao') {
     const c = card('Navegador padrão');
     note(c, s.defaultBrowser ? 'O Orion já é o navegador padrão para links https.'
       : 'O Orion ainda não é o navegador padrão. O sistema pede a confirmação final.');
     c.append(actBtn('Tornar o Orion o padrão', () => window.orion.defaultBrowser()
-      .then(st => { settingsMsg = 'Se o sistema abriu as configurações, escolha o Orion Navegador lá.'; render(st); })));
+      .then(st2 => { settingsMsg = 'Se o sistema abriu as configurações, escolha o Orion Navegador lá.'; render(st2); })));
   } else if (settingsSection === 'downloads') {
     const c = card('Downloads');
     c.append(actBtn('Limpar concluídos', () => window.orion.clearDownloads().then(render)));
@@ -593,31 +742,134 @@ function renderSettings(s) {
       actBtn('100%', () => window.orion.zoom(0, true).then(render)),
       actBtn('Aumentar zoom', () => window.orion.zoom(0.1).then(render)));
     c.append(row);
-    note(c, 'Foco visível no teclado, alvos grandes e atalhos em Ajuda > Atalhos de teclado.');
+    note(c, 'Tamanho da fonte da interface fica em Aparência. Foco visível no teclado, '
+      + 'alvos grandes e atalhos em Ajuda > Atalhos de teclado.');
   } else if (settingsSection === 'sistema') {
-    const c = card('Sistema e desempenho');
-    note(c, 'Orion Navegador v' + s.version + ' · abas inativas dormem para economizar memória; a ativa e as fixadas não dormem.');
+    const dormant = (s.tabs || []).filter(t => t.dormant).length;
+    const c = card('Economia de memória');
+    note(c, 'Abas abertas: ' + (s.tabs || []).length + ' · dormentes agora: ' + dormant
+      + '. A aba ativa, as fixadas e as com som nunca dormem.');
+    c.append(settingSelect('Dormir abas inativas depois de', st.sleepMinutes,
+      [[5, '5 minutos'], [10, '10 minutos'], [30, '30 minutos'],
+       [60, '1 hora'], [0, 'Nunca']],
+      (v) => saveSettings({ sleepMinutes: Number(v) })));
+    const sleepRow = el('div', 'row');
+    sleepRow.append(actBtn('Dormir abas inativas agora', async () => {
+      try { const r = await window.orion.sleepNow(); render(r);
+        settingsMsg = r.slept ? r.slept + ' aba(s) dormindo — memória liberada.'
+          : 'Nenhuma aba inativa para dormir agora.'; renderSettings(state); }
+      catch { settingsMsg = 'Não deu para dormir as abas agora.'; renderSettings(state); }
+    }));
+    c.append(sleepRow);
+    c.append(settingCheck('Pré-carregar as abas vizinhas (troca mais rápida, gasta memória)',
+      !!st.preloadNeighbors, (on) => saveSettings({ preloadNeighbors: on })));
+    const c2 = card('Desempenho');
+    c2.append(settingCheck('Aceleração de hardware (placa de vídeo)',
+      st.hardwareAcceleration !== false, (on) => saveSettings({ hardwareAcceleration: on },
+        'Vale na próxima abertura do Orion. Desligue só se vídeo/página estiver travando.')));
+    note(c2, 'Orion Navegador v' + s.version + ' · motor Chromium com perfis isolados.');
+    const c3 = card('Atualização');
+    c3.append(settingCheck('Atualizar automaticamente (silencioso, preserva perfis e logins)',
+      s.autoUpdate !== false, (on) => window.orion.setAutoUpdate(on).then(render)));
     const upd = s.update;
-    note(c, upd && upd.state === 'ready' ? 'Versão ' + upd.latest + ' pronta para instalar.'
-      : upd && upd.available ? 'Nova versão disponível: ' + upd.latest
-      : 'Atualização silenciosa preserva perfis, logins e dados.');
+    let updText = 'Ainda não verificado nesta abertura.';
+    if (upd) {
+      if (upd.state === 'checking') updText = 'Verificando atualizações…';
+      else if (upd.state === 'downloading') updText = 'Baixando a versão ' + upd.latest + '… ' + (upd.percent || 0) + '%';
+      else if (upd.state === 'ready') updText = 'Versão ' + upd.latest + ' pronta para instalar (perfis e logins preservados).';
+      else if (upd.state === 'installing') updText = 'Instalando a versão ' + upd.latest + '… o Orion vai fechar e reabrir.';
+      else if (upd.state === 'error') updText = 'Falha na verificação: ' + (upd.reason || 'sem detalhe');
+      else if (upd.available) updText = 'Nova versão disponível: ' + upd.latest;
+      else updText = 'Você está na versão mais recente (v' + s.version + ')'
+        + (upd.reason ? ' — ' + upd.reason : '') + '.';
+      if (upd.checkedAt) updText += ' Última verificação: '
+        + new Date(upd.checkedAt).toLocaleTimeString('pt-BR') + '.';
+    }
+    note(c3, updText);
     const row = el('div', 'row');
     row.append(actBtn('Verificar atualizações', () => window.orion.checkUpdate().then(render)));
     if (upd && (upd.state === 'ready' || upd.available))
       row.append(actBtn('Atualizar agora', () => window.orion.installUpdate().then(render)));
-    c.append(row);
+    if (upd && upd.state === 'ready')
+      row.append(actBtn('Adiar 1 hora', () => window.orion.postponeUpdate().then(render)));
+    if (upd && upd.url) row.append(actBtn('Ver a release', () => window.orion.openUpdate()));
+    c3.append(row);
   } else if (settingsSection === 'extensoes') {
-    const c = card('Extensões deste perfil');
-    note(c, s.extensions.length ? s.extensions.map(x => x.name).join(', ') : 'Nenhuma extensão neste perfil.');
-    c.append(actBtn('Gerenciar extensões', () => window.orion.openDrawer('extensions').then(render)));
+    const errText = e => 'Não deu: ' + String(e.message || e).replace(/^Error invoking remote method '[^']+': Error: /, '');
+    const c = card('Instalar extensão neste perfil (' + (profile ? profile.name : '') + ')');
+    note(c, 'Pesquise na Chrome Web Store, abra a página da extensão e toque em '
+      + '“Instalar no Orion” na faixa do topo — instala neste perfil, sem sair da página.');
+    const searchRow = el('div', 'row');
+    const searchInput = el('input', 'ext-input');
+    searchInput.placeholder = 'Pesquisar extensão na Chrome Web Store';
+    searchInput.value = extSearchText;
+    searchInput.oninput = () => { extSearchText = searchInput.value; };
+    const doSearch = () => { window.orion.searchExtensionStore(searchInput.value).then(render).catch(() => {});
+      window.orion.closeModal('settings').catch(() => {}); };
+    searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
+    searchRow.append(searchInput, actBtn('Pesquisar na loja', doSearch));
+    c.append(searchRow);
+    const storeRow = el('div', 'row');
+    storeRow.append(actBtn('Abrir a Chrome Web Store', () => {
+      window.orion.openExtensionStore().then(render).catch(() => {});
+      window.orion.closeModal('settings').catch(() => {}); }));
+    c.append(storeRow);
+    if (s.storeExtension) {
+      const nome = s.storeExtension.slug ? s.storeExtension.slug.replace(/-/g, ' ') : 'esta extensão';
+      note(c, s.storeExtension.installed
+        ? '“' + nome + '” já está instalada neste perfil.'
+        : 'A aba atual é a página de “' + nome + '” na loja.');
+      if (!s.storeExtension.installed) c.append(actBtn('Instalar esta extensão', async () => {
+        extMsg = 'Baixando e instalando…'; renderSettings(state);
+        try { render(await window.orion.installCurrentExtension()); extMsg = 'Extensão instalada neste perfil.'; }
+        catch (e) { extMsg = errText(e); }
+        renderSettings(state);
+      }));
+    }
+    const installRow = el('div', 'row');
+    const installInput = el('input', 'ext-input');
+    installInput.placeholder = 'URL ou ID da extensão na Chrome Web Store';
+    installInput.value = extInstallText;
+    installInput.oninput = () => { extInstallText = installInput.value; };
+    installRow.append(installInput, actBtn('Instalar', async () => {
+      if (!installInput.value.trim()) { extMsg = 'Cole primeiro o endereço da página da extensão — ou pesquise na loja acima.'; renderSettings(state); return; }
+      extMsg = 'Baixando e instalando…'; renderSettings(state);
+      try { render(await window.orion.installExtensionStore(installInput.value)); extMsg = 'Extensão instalada neste perfil.'; }
+      catch (e) { extMsg = errText(e); }
+      renderSettings(state);
+    }), actBtn('Arquivo .crx/.zip', async () => {
+      try { render(await window.orion.installExtensionFile()); extMsg = 'Extensão instalada neste perfil.'; }
+      catch (e) { extMsg = errText(e); }
+      renderSettings(state);
+    }));
+    c.append(installRow);
+    if (extMsg) note(c, extMsg);
+    note(c, 'Aviso honesto: o motor suporta parte das extensões do Chrome — algumas '
+      + '(principalmente as que dependem de APIs exclusivas do Chrome) podem não funcionar.');
+    const c2 = card('Extensões instaladas neste perfil');
+    if (!s.extensions.length) note(c2, 'Nenhuma extensão neste perfil.');
+    for (const x of s.extensions) c2.append(listItem(x.name,
+      (x.version ? 'v' + x.version + ' · ' : '') + x.source + ' · ' + x.id, [
+        actBtn('Remover', () => window.orion.removeExtension(x.id).then(render)),
+      ]));
   } else { // sobre
     const c = card('Sobre');
-    note(c, 'Orion Navegador v' + s.version + ' — perfis ilimitados e isolados, uma conta em cada aba, painéis Orion integrados.');
+    note(c, 'Orion Navegador v' + s.version + ' — perfis ilimitados e isolados, '
+      + 'uma conta em cada aba, painéis Orion integrados.');
+    note(c, 'Criado por Daniel (Munhrar).');
+    note(c, 'Código aberto e livre, sob a licença MIT: você pode usar, copiar, '
+      + 'modificar e redistribuir, mantendo o aviso de licença.');
     const row = el('div', 'row');
-    row.append(actBtn('Verificar atualizações', () => window.orion.checkUpdate().then(render)),
+    row.append(actBtn('GitHub do criador', () => window.orion.openLink('creator')),
+      actBtn('Repositório do Orion Navegador', () => window.orion.openLink('repo')),
+      actBtn('Licença MIT', () => window.orion.openLink('license')),
+      actBtn('Versões (releases)', () => window.orion.openLink('releases')));
+    c.append(row);
+    const row2 = el('div', 'row');
+    row2.append(actBtn('Verificar atualizações', () => window.orion.checkUpdate().then(render)),
       actBtn('Atalhos de teclado', () => window.orion.shortcuts()),
       actBtn('Relatar um problema…', () => window.orion.reportProblem()));
-    c.append(row);
+    c.append(row2);
   }
   page.replaceChildren(nav, body);
 }
