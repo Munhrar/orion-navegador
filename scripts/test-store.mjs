@@ -573,6 +573,13 @@ check('menu … por categorias: cada item na categoria certa, sem duplicar', () 
   assert.equal(new Set(labels).size, labels.length, 'nenhum item duplicado no menu');
   assert.ok(app.includes("if (modalMode !== 'group') { window.orion.openGroupModal"),
     'Novo grupo pelo menu abre a view do grupo (não a que está fechando)');
+  // Regressão 0.3.7: item do menu fechava a view ANTES da ação; o IPC da
+  // ação (Configurações etc.) saía de remetente destruído e era rejeitado.
+  assert.ok(app.includes('b.onclick = () => { fn(); close(); }'),
+    'item do menu … executa a ação antes de fechar a view');
+  assert.ok(!app.includes('close(); fn();'), 'nunca fechar o menu antes da ação');
+  assert.ok(app.includes("item('⚙ Configurações', openDrawer('settings'))"),
+    'Configurações abre pelo menu …');
 });
 check('extensões num lugar só: sem botão Loja, gaveta com todas as opções', () => {
   const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
