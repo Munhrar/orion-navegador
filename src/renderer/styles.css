@@ -164,3 +164,41 @@ body.modal-mode #main-menu.from-menubar { top: 46px; }
 }
 #main-menu { max-height: calc(100vh - 60px); overflow-y: auto; }
 .menu-item span { overflow: hidden; text-overflow: ellipsis; }
+
+/* Configurações em tela cheia (referência Edge, design Orion) */
+#settings-page[hidden] { display: none !important; }
+body.settings-mode { background: #171221; }
+body.settings-mode #chrome, body.settings-mode #sidebar, body.settings-mode #toolbar,
+body.settings-mode #drawer, body.settings-mode #main-menu { display: none !important; }
+#settings-page { position: fixed; inset: 0; display: grid; grid-template-columns: 300px 1fr;
+  background: linear-gradient(120deg, #241543, #171221 45%, #0d2b33); color: #f3efff; }
+.settings-nav { padding: 28px 18px; border-right: 1px solid #57407f; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 4px; }
+.settings-nav h1 { font-size: 28px; margin-bottom: 16px; }
+.settings-search { height: 40px; border-radius: 20px; border: 1px solid #57407f;
+  background: #100b1d; color: #fff; padding: 0 16px; margin-bottom: 14px; }
+.settings-nav-item { background: transparent; border: 0; border-left: 4px solid transparent;
+  text-align: left; padding: 12px 14px; border-radius: 9px; font-size: 15px; white-space: normal; }
+.settings-nav-item:hover { background: #2c1e4d; }
+.settings-nav-item.active { background: #46307a; border-left-color: #06b6d4; font-weight: 700; }
+.settings-close { margin-top: auto; }
+.settings-body { padding: 34px 42px; overflow-y: auto; }
+.settings-body h2 { font-size: 24px; margin-bottom: 20px; }
+.settings-card { background: rgba(44,30,77,.72); border: 1px solid #57407f; border-radius: 14px;
+  padding: 20px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 12px; max-width: 860px; }
+.settings-card h3 { font-size: 17px; }
+.settings-radio { padding: 10px 12px; border-radius: 10px; }
+.settings-radio:hover { background: #2c1e4d; }
+.settings-radio input { width: 20px; height: 20px; accent-color: #f97316; }
+.startup-urls { width: 100%; border-radius: 10px; border: 1px solid #57407f;
+  background: #100b1d; color: #fff; padding: 12px; font-size: 14px; resize: vertical; }
+.settings-profile .dot { width: 16px; height: 16px; border-radius: 50%; flex: none; }
+.settings-msg { color: #ffb37a; margin-bottom: 14px; }
+@media (max-width: 900px) { #settings-page { grid-template-columns: 220px 1fr; }
+  .settings-body { padding: 24px 18px; } }
+/* Menu … (três pontinhos) */
+#main-menu-btn { font-size: 22px; font-weight: 800; line-height: 1; padding: 4px 14px; }
+.menu-head { color: #c9b8ff; font-size: 12px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .06em; padding: 10px 12px 2px; }
+.menu-zoom { display: flex; align-items: center; gap: 8px; padding: 6px 12px; }
+.menu-zoom span:first-child { flex: 1; }

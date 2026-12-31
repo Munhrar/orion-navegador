@@ -11,8 +11,6 @@
   <div id="profiles-row">
     <img src="icon.png" alt="" width="26" height="26">
     <span id="brand">Orion</span>
-    <button id="file-menu-btn" class="menubar-btn" title="Menu Arquivo" aria-label="Menu Arquivo" aria-haspopup="menu">Arquivo</button>
-    <button id="help-menu-btn" class="menubar-btn" title="Menu Ajuda" aria-label="Menu Ajuda" aria-haspopup="menu">Ajuda</button>
     <nav id="profiles" aria-label="Perfis"></nav>
     <button id="add-profile" title="Novo perfil (sem limite)">+ Perfil</button>
   </div>
@@ -30,7 +28,7 @@
     <button id="zoom-out" title="Diminuir zoom" aria-label="Diminuir zoom">−</button>
     <button id="zoom-label" title="Zoom (clique para voltar a 100%)">100%</button>
     <button id="zoom-in" title="Aumentar zoom" aria-label="Aumentar zoom">+</button>
-    <button id="main-menu-btn" title="Menu do Orion" aria-label="Menu do Orion" aria-haspopup="menu">☰</button>
+    <button id="main-menu-btn" title="Configurações e mais (menu …)" aria-label="Configurações e mais" aria-haspopup="menu">…</button>
   </div>
   <div id="store-banner" hidden role="region" aria-label="Instalar extensão da loja"></div>
   <div id="dup-banner" hidden role="region" aria-label="Perfis duplicados vazios"></div>
@@ -43,14 +41,8 @@
   </div>
 </header>
 <nav id="sidebar" aria-label="Painéis Orion"></nav>
-<div id="toolbar">
-  <button data-drawer="bookmarks" title="Favoritos" aria-label="Favoritos"><span class="panel-icon">★</span><span class="panel-label">Favoritos</span></button>
-  <button data-drawer="history" title="Histórico" aria-label="Histórico"><span class="panel-icon">🕘</span><span class="panel-label">Histórico</span></button>
-  <button data-drawer="downloads" title="Downloads" aria-label="Downloads"><span class="panel-icon">⬇</span><span class="panel-label">Downloads</span></button>
-  <button data-drawer="extensions" title="Extensões" aria-label="Extensões"><span class="panel-icon">🧩</span><span class="panel-label">Extensões</span></button>
-  <button data-drawer="settings" title="Configurações do perfil" aria-label="Configurações do perfil"><span class="panel-icon">⚙</span><span class="panel-label">Config.</span></button>
-</div>
 <div id="drawer" hidden></div>
+<main id="settings-page" hidden aria-label="Configurações"></main>
 <div id="main-menu" role="menu" hidden></div>
 <div id="modal" hidden>
   <form id="modal-form">
