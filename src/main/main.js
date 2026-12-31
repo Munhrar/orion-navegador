@@ -556,6 +556,34 @@ function showAbout() {
 }
 
 
+async function openFileDialog() {
+  const r = await dialog.showOpenDialog(win, { title: 'Abrir arquivo',
+    properties: ['openFile'],
+    filters: [{ name: 'Páginas e documentos', extensions: ['html','htm','pdf','txt','md','png','jpg','jpeg','gif','webp','svg','mp4','webm','mp3'] },
+      { name: 'Todos os arquivos', extensions: ['*'] }] });
+  if (r.canceled || !r.filePaths[0]) return;
+  const { profile } = globalActiveTab();
+  const t = store.addTab(profile.id, 'file://' + r.filePaths[0].replace(/\\/g, '/'));
+  activateTab(profile.id, t.id);
+}
+async function saveCurrentPage() {
+  const { tab } = globalActiveTab();
+  const r = await dialog.showSaveDialog(win, { defaultPath: (tab.title || 'pagina') + '.html' });
+  if (!r.canceled && r.filePath) activeView().webContents.savePage(r.filePath, 'HTMLComplete').catch(() => {});
+}
+function showShortcuts() {
+  dialog.showMessageBox(win, { type: 'info', title: 'Atalhos do Orion Navegador',
+    message: 'Atalhos de teclado',
+    detail: ['Ctrl+T — nova aba', 'Ctrl+N — nova janela', 'Ctrl+W — fechar aba',
+      'Ctrl+L — barra de endereço', 'Ctrl+F — buscar na página', 'Ctrl+D — favoritar',
+      'Ctrl+S — salvar página', 'Ctrl+P — imprimir', 'Ctrl+O — abrir arquivo',
+      'Ctrl+Q — sair', 'Ctrl+ + / − / 0 — zoom', 'F11 — tela cheia', 'Esc — fechar busca/painel'].join('\n'),
+    buttons: ['OK'] });
+}
+function reportProblem() {
+  shell.openExternal('https://github.com/Munhrar/orion-navegador/issues/new');
+}
+
 // --- Menus (originais Orion, pt-BR) ---
 function profileSubmenu(label, fn) {
   return { label, submenu: store.state.profiles.map(p => ({ label: p.name, click: () => fn(p) })) };
@@ -678,14 +706,15 @@ function buildMenu() {
       profileSubmenu('Nova aba em outro perfil', p => { const t = store.addTab(p.id); activateTab(p.id, t.id); }),
       { label: 'Nova janela', accelerator: 'CmdOrCtrl+N', click: () => createWindow() },
       { label: 'Novo perfil (sem limite)', click: () => { const p = store.addProfile('Novo perfil'); activateTab(p.id, p.activeTabId); } },
-      { label: 'Loja de extensões…', click: () => openExtensionStore() },
+      { label: 'Extensões…', click: () => setDrawer('extensions') },
       { type: 'separator' },
-      { label: 'Salvar página…', accelerator: 'CmdOrCtrl+S', click: async () => {
-          const { tab } = globalActiveTab();
-          const r = await dialog.showSaveDialog(win, { defaultPath: (tab.title || 'pagina') + '.html' });
-          if (!r.canceled && r.filePath) activeView().webContents.savePage(r.filePath, 'HTMLComplete').catch(() => {});
-        } },
+      { label: 'Abrir arquivo…', accelerator: 'CmdOrCtrl+O', click: () => openFileDialog() },
+      { type: 'separator' },
+      { label: 'Salvar página…', accelerator: 'CmdOrCtrl+S', click: () => saveCurrentPage() },
       { label: 'Imprimir…', accelerator: 'CmdOrCtrl+P', click: () => activeView().webContents.print() },
+      { type: 'separator' },
+      { label: 'Configurações do perfil', click: () => setDrawer('settings') },
+      { label: 'Sair', accelerator: 'CmdOrCtrl+Q', click: () => app.quit() },
     ]},
     { label: 'Editar', submenu: [
       { label: 'Buscar na página', accelerator: 'CmdOrCtrl+F', click: () => { win.webContents.focus(); win.webContents.send('ui:shortcut', 'f'); } },
@@ -706,6 +735,9 @@ function buildMenu() {
       { label: 'Verificar atualizações', click: () => runUpdateCycle(true) },
       { label: ready ? 'Atualizar agora (v' + updateInfo.latest + ')' : 'Atualizar agora', enabled: !!ready,
         click: () => updateInfo && promptAndInstall(updateInfo) },
+      { type: 'separator' },
+      { label: 'Atalhos de teclado', click: showShortcuts },
+      { label: 'Relatar um problema…', click: reportProblem },
     ]},
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -860,6 +892,11 @@ function registerIpc() {
   on('app:print', () => { activeView().webContents.print(); return publicState(); });
   on('app:fullscreen', () => { win.setFullScreen(!win.isFullScreen()); return publicState(); });
   on('app:about', () => { showAbout(); return publicState(); });
+  on('app:open-file', async () => { await openFileDialog(); return publicState(); });
+  on('app:save-page', async () => { await saveCurrentPage(); return publicState(); });
+  on('app:quit', () => { app.quit(); return publicState(); });
+  on('app:shortcuts', () => { showShortcuts(); return publicState(); });
+  on('app:report-problem', () => { reportProblem(); return publicState(); });
   on('update:check', async () => { await runUpdateCycle(true); return publicState(); });
   on('update:install', async () => { if (updateInfo) await promptAndInstall(updateInfo); return publicState(); });
   on('update:postpone', () => { store.setUpdate({ postponedUntil: Date.now() + POSTPONE_MS }); pushState(); return publicState(); });
