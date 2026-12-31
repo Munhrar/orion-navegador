@@ -23,7 +23,8 @@ function makeGroup(name, color) {
 // Nome de perfil único: criar/renomear nunca gera outro "2" igual.
 // Numérico avança na sequência (2 -> 3 -> 4, "Muse 2" -> "Muse 3");
 // nome comum ganha sufixo ("Novo perfil" -> "Novo perfil (2)").
-// Perfis antigos já duplicados NÃO são renomeados/apagados aqui.
+// Perfis antigos já duplicados são renomeados na abertura (ver
+// dedupeProfileNames), preservando id, login e todos os dados.
 function cleanProfileName(name) {
   return String(name || 'Perfil').trim().replace(/\s+/g, ' ').slice(0, 40).trim() || 'Perfil';
 }
@@ -54,6 +55,26 @@ function uniqueProfileName(name, profiles, excludeId) {
     next++;
   }
 }
+// Migração na abertura: nome repetido (estado antigo, ex. Principal, 1,
+// 2, 2, 3) é renomeado na hora para nome único — o primeiro mantém o nome,
+// os seguintes avançam (segundo "2" vira "4", pulando o "3" que já existe).
+// Só o nome muda: id (sessão/login), abas, histórico, favoritos e
+// extensões ficam intactos. Nada é apagado e não depende de faixa/clique.
+function dedupeProfileNames(profiles) {
+  const seen = new Set();
+  const renamed = [];
+  for (const p of profiles || []) {
+    if (!p) continue;
+    p.name = cleanProfileName(p.name);
+    const key = profileNameKey(p.name);
+    if (!seen.has(key)) { seen.add(key); continue; }
+    const from = p.name;
+    p.name = uniqueProfileName(p.name, profiles, p.id);
+    seen.add(profileNameKey(p.name));
+    renamed.push({ id: p.id, from, to: p.name });
+  }
+  return renamed;
+}
 function makeProfile(name, color) {
   const id = newId();
   const tab = makeTab(HOME, id);
@@ -77,9 +98,12 @@ function sanitize(state) {
   state.profiles = state.profiles.filter(p => p && /^[a-zA-Z0-9_-]{1,64}$/.test(String(p.id || ''))
     && !seen.has(p.id) && seen.add(p.id));
   if (!state.profiles.length) return defaultState();
+  // Nome duplicado de estado antigo some já na abertura, renomeando os
+  // repetidos (dados/login preservados) — sem depender de faixa na tela.
+  dedupeProfileNames(state.profiles);
   const seenTabs = new Set();
   for (const p of state.profiles) {
-    p.name = String(p.name || 'Perfil').slice(0, 40);
+    p.name = cleanProfileName(p.name);
     if (!/^#[0-9a-f]{6}$/i.test(p.color || '')) p.color = COLORS[0];
     if (!Array.isArray(p.tabs)) p.tabs = [];
     p.tabs = p.tabs.filter(t => t && t.id && !seenTabs.has(String(t.id)) && seenTabs.add(String(t.id))).map(t => ({
@@ -165,8 +189,19 @@ class Store {
   constructor(file) {
     this.file = file;
     this.state = defaultState();
-    try { this.state = sanitize(JSON.parse(fs.readFileSync(file, 'utf8'))); }
-    catch {
+    this.renamedProfiles = [];
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const before = new Map((Array.isArray(raw && raw.profiles) ? raw.profiles : [])
+        .filter(p => p && p.id).map(p => [String(p.id), String(p.name || '')]));
+      this.state = sanitize(raw);
+      // Migração gravada na hora: o estado em disco já abre sem duplicado
+      // na próxima vez, mesmo se o app fechar sem nenhuma outra ação.
+      this.renamedProfiles = this.state.profiles
+        .filter(p => before.has(p.id) && before.get(p.id) !== p.name)
+        .map(p => ({ id: p.id, from: before.get(p.id), to: p.name }));
+      if (this.renamedProfiles.length) { try { this.save(); } catch { /* nome já vale em memória */ } }
+    } catch {
       try { if (fs.existsSync(file) && fs.statSync(file).size > 0)
         fs.copyFileSync(file, file + '.corrompido-' + Date.now()); } catch { /* sem backup */ }
     }
@@ -433,4 +468,4 @@ function normalizeUrl(input) {
 
 module.exports = { Store, defaultState, sanitize, makeProfile, makeTab, makeGroup, normalizeUrl,
   isProfileEmpty, duplicateProfileCleanup,
-  cleanProfileName, uniqueProfileName, COLORS, HOME };
+  cleanProfileName, uniqueProfileName, dedupeProfileNames, COLORS, HOME };
