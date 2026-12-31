@@ -17,18 +17,18 @@ npm start
 
 ## O que funciona na Fase 1
 
-- **Perfis ilimitados** com isolamento real pelo motor (session partition `persist:perfil-<id>`): criar, renomear, cor, excluir (apaga os dados do perfil), menu de contexto do perfil.
+- **Perfis ilimitados** com isolamento real pelo motor (session partition `persist:perfil-<id>`): criar, renomear, cor, excluir (apaga os dados do perfil), menu de contexto do perfil. Nome repetido é numerado automaticamente para um nome único (2 → 3 → 4; "Novo perfil" → "Novo perfil (2)"), com aviso no formulário antes de salvar; perfis antigos já duplicados não são apagados nem renomeados sozinhos.
 - **Abas por perfil**: preguiçosas e **dormentes** (view descartada após 10 min de inatividade, economia de RAM), fixar, duplicar, fechar outras, mover para outro perfil (menu de contexto da aba).
 - **Favoritos e histórico por perfil** (estrela/Ctrl+D, gavetas ★/🕘), página de **nova aba** com identidade Orion, favoritos e recentes do perfil.
 - **Downloads** com lista, progresso, cancelar, abrir arquivo/pasta (gaveta ⬇), salvos na pasta Downloads sem sobrescrever.
 - **Buscar na página** (Ctrl+F), **zoom** por aba (botões, Ctrl+/−/0), imprimir, tela cheia, salvar página.
 - **Bloqueio básico de rastreadores** por lista de domínios embutida, ligado por padrão e desligável por perfil (⚙ ou menu do perfil).
-- **Extensões por perfil, sem trabalho, num lugar só**: a gaveta **🧩 Extensões** (barra lateral ou menu Arquivo) reúne tudo — abrir a Chrome Web Store, instalar a extensão da página aberta, colar URL/ID, arquivo `.crx`/`.zip`, listar e remover. Na página de uma extensão também aparece a faixa **Instalar no Orion** no topo — um clique, confirmação simples na própria faixa e instala neste perfil. Aviso honesto: o motor suporta parte das extensões do Chrome; as que dependem de APIs exclusivas do Chrome podem não funcionar.
+- **Extensões por perfil, sem trabalho, num lugar só**: a gaveta **🧩 Extensões** (barra lateral) reúne tudo — abrir a Chrome Web Store, instalar a extensão da página aberta, colar URL/ID, arquivo `.crx`/`.zip`, listar e remover. Na página de uma extensão também aparece a faixa **Instalar no Orion** no topo — um clique, confirmação simples na própria faixa e instala neste perfil. Aviso honesto: o motor suporta parte das extensões do Chrome; as que dependem de APIs exclusivas do Chrome podem não funcionar.
 - **Painéis Orion** na barra lateral, sob demanda e em view isolada:
   - **Merlin Driver** — abre o painel web local (`127.0.0.1:8973`, app do Merlin precisa estar aberto e pede o token dele).
   - **Orion PDF Edit** e **Criador de Currículos** — espaço reservado (sem código neste workspace).
   - Fora por decisão do Daniel: Orion Player/vídeo e Orion Email (em produção com a Freya) — nem reservados.
-- **Menus originais Orion** em pt-BR: menu principal ☰, menu do app (Orion/Arquivo/Editar/Exibir/Ajuda), contexto da página (voltar, recarregar, salvar, copiar link, abrir em nova aba/outro perfil), da aba e do perfil. Foco visível, teclado e alvos de toque ≥ 40px.
+- **Menus originais Orion** em pt-BR: Arquivo/Ajuda no cabeçalho (um caminho só por função; menu nativo escondido, só atalhos), ☰ só de exibição/busca, contexto da página (voltar, recarregar, salvar, copiar link, abrir em nova aba/outro perfil), da aba e do perfil. Foco visível, teclado e alvos de toque ≥ 40px.
 - **Atualização silenciosa** (padrão Merlin): verificação automática a cada 30 min e pelo menu, download em segundo plano com conferência de tamanho e **SHA-256**, aviso antes de fechar com opção **adiar 1 hora**, instalação silenciosa (`.exe` NSIS `/S`, `.msi` `/qn`, AppImage substituído no lugar) **preservando perfis, logins e dados**, reabertura automática. Falha de instalação adia nova tentativa automática por 24h (manual continua no menu). Fonte: GitHub Releases — repositório configurado num único lugar, `REPO` em `src/main/updater.js` (hoje `Munhrar/orion-navegador`, ainda não publicado; até lá a verificação informa "sem release publicada"). `.deb`/macOS: instalador é aberto para conclusão assistida.
 - **Widevine/DRM**: dependência trocada para o **castLabs Electron for Content Security** (`v45.5.0+wvcus`, via GitHub — não está no registro npm), com chamada protegida a `components.whenReady()`. A conta EVS do Daniel já existe para a assinatura de produção no build Windows. Neste ambiente o binário ECS não foi executado; o smoke test rodou com Electron comum. Validar Netflix/streaming no PC do Daniel após `npm install`.
 
@@ -63,10 +63,20 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 - Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
 - Android em `android/` (adiantado a pedido do Daniel): perfis ilimitados, minSdk 21, matriz de compatibilidade em `android/README.md`; APK pelo workflow Build Android. Sem gerenciador de senhas (Fase 2) e sem sincronização (pelo meio do próprio usuário) ainda.
 - Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
+## Novidades da v0.3.4
+
+- **Auditoria profunda antes de enviar**: menus Arquivo/Ajuda/☰ abrem por cima da página (antes ficavam escondidos atrás dela) e sem duplicar — Arquivo/Ajuda só no cabeçalho, ☰ só exibição/busca, menu nativo escondido.
+- **Perfil duplicado fechado na origem**: clique duplo/Enter repetido não cria dois perfis, nome repetido vira nome único e, se já houver duplicado vazio sem login, o Orion oferece limpar só os vazios — perfil com dados nunca é apagado.
+- **Atualização silenciosa sem loop**: falha de instalação é registrada e adia 24h, instalador amarrado à versão e conferido por SHA-256, sem reabertura duplicada e com o formato certo para cada instalação (.exe/.msi/AppImage/.deb).
+- **Navegação e segurança**: página que falha mostra erro com tentar de novo, site não navega para arquivo local, permissões (câmera/localização/notificações) perguntam, certificado inválido avisa e ícones/avatar das abas voltam a carregar.
+
 ## Novidades da v0.3.3
 
 - Menus Arquivo e Ajuda no cabeçalho, com o mesmo conteúdo dos outros navegadores.
 - Extensões num lugar só: gaveta com loja, instalar da página, URL/ID, arquivo, listar e remover.
+- Botão × visível em cada aba (fecha a aba) e em cada perfil na barra de
+  perfis (exclui o perfil com confirmação, apagando só os dados dele; o
+  último perfil não pode ser excluído).
 
 ## Novidades da v0.3.2
 
@@ -121,7 +131,7 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 
 ## Lançar versão nova em 1 clique (GitHub Actions)
 
-Actions > **Lançar versão (Windows + Linux)** > Run workflow. Os testes rodam primeiro; depois os instaladores Windows (.exe/.msi) e Linux (AppImage/.deb) são gerados e a release é publicada com notas curtas desta seção. A assinatura Widevine de produção (EVS) entra no build Windows.
+Actions > **Lançar versão (Windows + Linux)** > Run workflow. Os testes rodam primeiro; depois os instaladores Windows (.exe/.msi) e Linux (AppImage/.deb) são gerados e a release é publicada com notas curtas desta seção. A assinatura Widevine de produção (EVS) ainda NÃO entra no build automático — falta ligar o passo de assinatura no workflow; sem ela, streaming com DRM pode limitar a qualidade.
 
 ## Licença e créditos
 
