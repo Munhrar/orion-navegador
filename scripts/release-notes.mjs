@@ -10,7 +10,7 @@ if (m) bullets = m[0].split('\n').filter(l => l.startsWith('- ')).map(l => {
   if ((t.match(/\*\*/g) || []).length % 2) t += '**';
   return '- ' + t.replace(/\.*$/, '.');
 });
-console.log(`![Orion Navegador](https://raw.githubusercontent.com/Munhrar/orion-navegador/main/brand/orion-navegador-icon-512.png)\n`);
+console.log(`![Orion Navegador](https://raw.githubusercontent.com/Munhrar/orion-navegador/main/banner.png)\n`);
 console.log(`# Orion Navegador ${version}\n`);
 console.log(bullets.length ? bullets.join('\n') : '- Nova versão do Orion Navegador.');
 console.log(`\n## Downloads\n- Windows: \`OrionNavegador-Setup-${version}.exe\` ou \`.msi\`\n- Linux: \`OrionNavegador-${version}.AppImage\` ou \`.deb\``);
