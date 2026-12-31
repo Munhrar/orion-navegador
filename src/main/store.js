@@ -66,6 +66,7 @@ function dedupeProfileNames(profiles) {
   for (const p of profiles || []) {
     if (!p) continue;
     p.name = cleanProfileName(p.name);
+    p.open = p.open !== false; // fechado = fora da barra, dados/login intactos
     const key = profileNameKey(p.name);
     if (!seen.has(key)) { seen.add(key); continue; }
     const from = p.name;
@@ -74,6 +75,13 @@ function dedupeProfileNames(profiles) {
     renamed.push({ id: p.id, from, to: p.name });
   }
   return renamed;
+}
+function cleanStartupUrls(urls) {
+  const list = Array.isArray(urls) ? urls : String(urls || '').split(/\n+/);
+  return [...new Set(list.map(u => String(u || '').trim()).filter(Boolean)
+    .filter(u => !/^[a-z][a-z0-9+.-]*:/i.test(u) || /^https?:/i.test(u))
+    .map(u => normalizeUrl(u.slice(0, 4096)))
+    .filter(u => /^https?:/i.test(u) && !/duckduckgo\.com\/\?q=/.test(u)))].slice(0, 20);
 }
 function makeProfile(name, color) {
   const id = newId();
@@ -85,17 +93,17 @@ function makeProfile(name, color) {
     createdAt: Date.now(),
     tabs: [tab],
     activeTabId: tab.id,
-    bookmarks: [], history: [], extensions: [], trackerBlocking: true, groups: [],
+    bookmarks: [], history: [], extensions: [], trackerBlocking: true, groups: [], open: true,
   };
 }
 function defaultState() {
   const p = makeProfile('Principal', COLORS[0]);
-  return { version: 4, profiles: [p], activeProfileId: p.id, tabOrder: [p.tabs[0].id], downloads: [], settings: { verticalTabs: false }, update: { autoUpdate: true, postponedUntil: 0, failedVersion: '', failedAt: 0 } };
+  return { version: 4, profiles: [p], activeProfileId: p.id, tabOrder: [p.tabs[0].id], downloads: [], settings: { verticalTabs: false, startup: 'session', startupUrls: [] }, update: { autoUpdate: true, postponedUntil: 0, failedVersion: '', failedAt: 0 } };
 }
 function sanitize(state) {
   if (!state || !Array.isArray(state.profiles) || !state.profiles.length) return defaultState();
   const seen = new Set();
-  state.profiles = state.profiles.filter(p => p && /^[a-zA-Z0-9_-]{1,64}$/.test(String(p.id || ''))
+  state.profiles = state.profiles.filter(p => p && !p.private && /^[a-zA-Z0-9_-]{1,64}$/.test(String(p.id || ''))
     && !seen.has(p.id) && seen.add(p.id));
   if (!state.profiles.length) return defaultState();
   // Nome duplicado de estado antigo some já na abertura, renomeando os
@@ -128,11 +136,14 @@ function sanitize(state) {
     p.groups = p.groups.filter(g => p.tabs.some(t => t.groupId === g.id));
     if (!p.tabs.some(t => t.id === p.activeTabId)) p.activeTabId = p.tabs.length ? p.tabs[0].id : null;
   }
-  if (!state.profiles.some(p => p.id === state.activeProfileId)) state.activeProfileId = state.profiles[0].id;
+  if (!state.profiles.some(p => p.open)) state.profiles[0].open = true;
+  const activeP = state.profiles.find(p => p.id === state.activeProfileId);
+  if (!activeP || !activeP.open) state.activeProfileId = state.profiles.find(p => p.open).id;
   // Ordem global da barra: abas de todos os perfis lado a lado.
-  if (!state.profiles.some(p => p.tabs.length)) {
-    const t = makeTab(HOME, state.profiles[0].id);
-    state.profiles[0].tabs.push(t); state.profiles[0].activeTabId = t.id;
+  if (!state.profiles.some(p => p.open && p.tabs.length)) {
+    const firstOpen = state.profiles.find(p => p.open);
+    const t = makeTab(HOME, firstOpen.id);
+    firstOpen.tabs.push(t); firstOpen.activeTabId = t.id;
   }
   const allIds = state.profiles.flatMap(p => p.tabs.map(t => t.id));
   const idSet = new Set(allIds);
@@ -153,7 +164,10 @@ function sanitize(state) {
   state.update = { autoUpdate: u.autoUpdate !== false, postponedUntil: Number(u.postponedUntil)||0,
     failedVersion: String(u.failedVersion||'').slice(0,30), failedAt: Number(u.failedAt)||0 };
   const st = state.settings && typeof state.settings === 'object' ? state.settings : {};
-  state.settings = { verticalTabs: !!st.verticalTabs };
+  const startupUrls = cleanStartupUrls(st.startupUrls);
+  state.settings = { verticalTabs: !!st.verticalTabs,
+    startup: ['newtab', 'session', 'custom'].includes(st.startup) ? st.startup : 'session',
+    startupUrls };
   state.version = 4;
   return state;
 }
@@ -224,6 +238,7 @@ class Store {
     for (const v of byId.values()) out.push(v);
     return out;
   }
+  openTabs() { return this.allTabs().filter(x => x.profile.open !== false); }
   findTab(tabId) { return this.allTabs().find(x => x.tab.id === tabId) || null; }
   findGroup(groupId) {
     for (const p of this.state.profiles) { const g = p.groups.find(x => x.id === groupId); if (g) return { profile: p, group: g }; }
@@ -268,19 +283,73 @@ class Store {
     if (i < 0) return null;
     const [removed] = this.state.profiles.splice(i, 1);
     if (this.state.activeProfileId === id) {
-      const withTab = this.allTabs()[0];
+      const withTab = this.openTabs()[0];
       this.state.activeProfileId = withTab ? withTab.profile.id : this.state.profiles[0].id;
     }
     this._pruneOrder();
     this.save(); return removed;
   }
+  // Fechar perfil NÃO exclui: sai da barra/abas, login e dados ficam,
+  // e ele pode ser reaberto depois. Excluir é deleteProfile (separado).
+  closeProfile(id) {
+    const p = this.profile(id); if (!p || p.open === false) return null;
+    if (this.state.profiles.filter(x => x.open !== false).length <= 1) return null;
+    p.open = false;
+    if (this.state.activeProfileId === id) {
+      const next = this.openTabs()[0] || { profile: this.state.profiles.find(x => x.open !== false) };
+      this.state.activeProfileId = next.profile.id;
+    }
+    this.save(); return p;
+  }
+  // Janela privativa: perfil efêmero, sessão em memória (main usa partição
+  // sem persist:), some ao fechar e nunca é restaurado na abertura.
+  addPrivateProfile() {
+    const p = makeProfile(uniqueProfileName('Privativo', this.state.profiles), '#111827');
+    p.private = true;
+    this.state.profiles.push(p); this.state.tabOrder.push(p.tabs[0].id);
+    this.state.activeProfileId = p.id; this.save(); return p;
+  }
+  reopenProfile(id) {
+    const p = this.profile(id); if (!p) return null;
+    p.open = true;
+    if (!p.tabs.length) { const t = makeTab(HOME, p.id); p.tabs.push(t); p.activeTabId = t.id; this.state.tabOrder.push(t.id); }
+    this.state.activeProfileId = p.id;
+    this.save(); return p;
+  }
+  setStartup(mode, urls) {
+    const clean = cleanStartupUrls(urls);
+    this.state.settings.startup = ['newtab', 'session', 'custom'].includes(mode) ? mode : 'session';
+    if (urls != null) this.state.settings.startupUrls = clean;
+    this.save(); return this.state.settings;
+  }
+  // "Ao inicializar" (como no Edge): sessão anterior restaura as abas;
+  // nova guia/sites personalizados trocam as abas não fixadas dos perfis
+  // ABERTOS (fixadas e perfis fechados ficam intactos, login/dados também).
+  applyStartup() {
+    const { startup, startupUrls } = this.state.settings;
+    if (startup === 'session') return false;
+    const active = this.activeProfile();
+    for (const p of this.state.profiles) {
+      if (p.open === false) continue;
+      p.tabs = p.tabs.filter(t => t.pinned);
+      p.groups = p.groups.filter(g => p.tabs.some(t => t.groupId === g.id));
+      if (!p.tabs.some(t => t.id === p.activeTabId)) p.activeTabId = p.tabs.length ? p.tabs[0].id : null;
+    }
+    const urls = startup === 'custom' && startupUrls.length ? startupUrls : [HOME];
+    const fresh = urls.map(u => makeTab(u, active.id));
+    active.tabs.push(...fresh); active.activeTabId = fresh[0].id;
+    this._pruneOrder();
+    this.save(); return true;
+  }
   setActiveProfile(id) {
-    if (!this.profile(id)) return false;
+    const p = this.profile(id); if (!p) return false;
+    p.open = true;
     this.state.activeProfileId = id; this.save(); return true;
   }
   // Nova aba nasce no perfil informado (o ativo, por padrão de quem chama).
   addTab(profileId, url) {
     const p = this.profile(profileId); if (!p) return null;
+    p.open = true;
     const t = makeTab(url, p.id); p.tabs.push(t); p.activeTabId = t.id;
     this.state.tabOrder.push(t.id);
     this.save(); return t;
@@ -295,14 +364,16 @@ class Store {
     if (p.activeTabId === tabId)
       p.activeTabId = p.tabs.length ? p.tabs[Math.min(i, p.tabs.length - 1)].id : null;
     // Perfil pode ficar sem abas; só recria se não sobrar aba nenhuma no navegador.
-    if (!this.state.profiles.some(x => x.tabs.length)) {
-      const t = makeTab(HOME, p.id); p.tabs.push(t); p.activeTabId = t.id;
+    if (!this.state.profiles.some(x => x.open !== false && x.tabs.length)) {
+      const owner = p.open !== false ? p : this.state.profiles.find(x => x.open !== false);
+      const t = makeTab(HOME, owner.id); owner.tabs.push(t); owner.activeTabId = t.id;
     }
     this._pruneOrder();
     this.save(); return true;
   }
   setActiveTab(profileId, tabId) {
     const found = this.findTab(tabId); if (!found) return false;
+    found.profile.open = true;
     found.profile.activeTabId = tabId;
     this.state.activeProfileId = found.profile.id; // perfil ativo = perfil da aba ativa
     this.save(); return true;
@@ -354,6 +425,7 @@ class Store {
     if (gid && !from.tabs.some(t=>t.groupId===gid)) from.groups=from.groups.filter(g=>g.id!==gid);
     if (from.activeTabId===tabId)
       from.activeTabId=from.tabs.length?from.tabs[Math.min(i,from.tabs.length-1)].id:null;
+    to.open = true;
     to.tabs.push(tab); to.activeTabId=tab.id;
     this.state.activeProfileId=to.id;
     this._syncNested(); // posição na barra global não muda
@@ -405,8 +477,9 @@ class Store {
     const removed=p.tabs.filter(t=>t.groupId===groupId);
     p.tabs=p.tabs.filter(t=>t.groupId!==groupId);
     p.groups=p.groups.filter(g=>g.id!==groupId);
-    if(!this.state.profiles.some(x=>x.tabs.length)) {
-      const t=makeTab(HOME,p.id); p.tabs.push(t);
+    if(!this.state.profiles.some(x=>x.open!==false && x.tabs.length)) {
+      const owner = p.open!==false ? p : this.state.profiles.find(x=>x.open!==false);
+      const t=makeTab(HOME,owner.id); owner.tabs.push(t); owner.activeTabId=t.id;
     }
     if(!p.tabs.some(t=>t.id===p.activeTabId)) p.activeTabId=p.tabs.length?p.tabs[0].id:null;
     this._pruneOrder();

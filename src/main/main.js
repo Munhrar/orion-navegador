@@ -18,6 +18,7 @@ const DORMANT_MS = 10 * 60 * 1000;
 let win = null, store = null;
 const windows = new Set();
 let chromeH = 104, contentLeft = SIDEBAR_W, openPanelId = null, openDrawerId = null, updateInfo = null, findResult = null, findOpen = false;
+let splitTabId = null;
 let drawerView = null;  // gaveta (favoritos/histórico/...) em view própria, ao lado da página
 let modalView = null;   // modal (perfil/grupo/menu) em view própria NO TOPO de tudo
 let modalKind = null;
@@ -26,7 +27,8 @@ const panelViews = new Map();  // panelId -> WebContentsView (sob demanda)
 const configured = new Set();
 const downloadItems = new Map();
 
-const partitionOf = id => 'persist:perfil-' + id;
+const partitionOf = id => { const p = store && store.profile(id);
+  return p && p.private ? 'privativo-' + id : 'persist:perfil-' + id; };
 const newTabFile = () => path.join(__dirname, '..', 'renderer', 'newtab.html');
 
 // Apresentação Chrome atual (versão real do Chromium do motor), sem
@@ -119,7 +121,7 @@ function startDownload(profile, item) {
 function globalActiveTab() {
   const p = store.activeProfile();
   const found = p && p.activeTabId ? store.findTab(p.activeTabId) : null;
-  return found || store.allTabs()[0] || null;
+  return (found && found.profile.open !== false ? found : null) || store.openTabs()[0] || null;
 }
 function publicState() {
   const active = globalActiveTab();
@@ -128,13 +130,20 @@ function publicState() {
   const view = tab ? views.get(tab.id) : null;
   return {
     version: app.getVersion(), update: updateInfo,
-    profiles: store.state.profiles.map(x => ({ id: x.id, name: x.name, color: x.color, tabCount: x.tabs.length })),
+    // Barra mostra só perfis ABERTOS; fechados ficam em allProfiles
+    // (Configurações > Perfis e Arquivo > Reabrir perfil).
+    profiles: store.state.profiles.filter(x => x.open !== false)
+      .map(x => ({ id: x.id, name: x.name, color: x.color, tabCount: x.tabs.length, open: true })),
+    allProfiles: store.state.profiles.map(x => ({ id: x.id, name: x.name, color: x.color,
+      tabCount: x.tabs.length, open: x.open !== false, private: !!x.private })),
+    settings: store.state.settings, splitTabId,
+    defaultBrowser: (() => { try { return app.isDefaultProtocolClient('https'); } catch { return false; } })(),
     activeProfileId: p.id,
     // Abas de TODOS os perfis lado a lado; cada uma com cor/nome do seu perfil.
-    tabs: store.allTabs().map(({ profile, tab: t }) => ({ ...t,
+    tabs: store.openTabs().map(({ profile, tab: t }) => ({ ...t,
       profileName: profile.name, profileColor: profile.color,
       dormant: !views.has(t.id) && (!tab || t.id !== tab.id) })),
-    groups: store.state.profiles.flatMap(x => (x.groups || []).map(g => ({ ...g, profileId: x.id }))),
+    groups: store.state.profiles.filter(x => x.open !== false).flatMap(x => (x.groups || []).map(g => ({ ...g, profileId: x.id }))),
     verticalTabs: !!(store.state.settings && store.state.settings.verticalTabs),
     activeTabId: tab ? tab.id : null,
     canBack: !!(view && view.webContents.navigationHistory.canGoBack()),
@@ -149,7 +158,7 @@ function publicState() {
     storeExtension: (() => { const d = tab && detectStoreExtension(tab.url);
       return d ? { ...d, installed: p.extensions.some(e => e.id === d.id) } : null; })(),
     panels: PANELS.map(x => ({ id: x.id, name: x.name, icon: x.icon, kind: x.kind, note: x.note })),
-    openPanelId, openDrawerId, findResult,
+    openPanelId, openDrawerId, openSettings: modalKind === 'settings', findResult,
     duplicateCleanup: duplicateProfileCleanup(store.state.profiles),
   };
 }
@@ -157,6 +166,7 @@ function pushState() {
   const s = publicState();
   for (const w of windows) if (!w.isDestroyed()) w.webContents.send('state:changed', s);
   if (drawerView && !drawerView.webContents.isDestroyed()) drawerView.webContents.send('state:changed', s);
+  if (modalView && !modalView.webContents.isDestroyed()) modalView.webContents.send('state:changed', s);
 }
 
 function layout() {
@@ -176,10 +186,20 @@ function layout() {
   const box = computeLayout({ width: w, height: h, chromeH, contentLeft,
     panelOpen: !!openPanelId, drawerOpen: !!openDrawerId });
   const active = globalActiveTab();
+  const split = splitTabId && active && splitTabId !== active.tab.id
+    ? store.findTab(splitTabId) : null;
+  if (splitTabId && !split) splitTabId = null;
   for (const [tabId, view] of views) {
-    const visible = !!active && active.tab.id === tabId;
-    view.setVisible(!!visible);
-    if (visible) view.setBounds(box.tab);
+    const isActive = !!active && active.tab.id === tabId;
+    const isSplit = !!split && split.tab.id === tabId;
+    view.setVisible(!!(isActive || isSplit));
+    if (isActive || isSplit) {
+      try { win.contentView.addChildView(view); } catch {}
+      if (split) { const half = Math.floor(box.tab.width / 2);
+        view.setBounds(isActive ? { ...box.tab, width: half }
+          : { ...box.tab, x: box.tab.x + half, width: box.tab.width - half }); }
+      else view.setBounds(box.tab);
+    }
   }
   if (drawerView && !drawerView.webContents.isDestroyed()) {
     drawerView.setVisible(!!box.drawer);
@@ -214,6 +234,11 @@ const DRAWERS = ['bookmarks', 'history', 'downloads', 'extensions', 'settings'];
 // expande o cabeçalho nem empurra a barra superior — só ocupa a faixa ao
 // lado da página, como os painéis Orion.
 function setDrawer(name) {
+  if (name === 'settings') { // Configurações é tela cheia, estilo referência
+    openDrawerId = null; layout();
+    if (modalKind === 'settings') closeModalView(); else openModalView('settings');
+    pushState(); return;
+  }
   openDrawerId = DRAWERS.includes(name) ? name : null;
   if (openDrawerId && win && !win.isDestroyed()) {
     if (!drawerView || drawerView.webContents.isDestroyed()) {
@@ -247,8 +272,8 @@ function closeModalView() {
 function openModalView(kind, params) {
   if (!win || win.isDestroyed()) return;
   if (modalView && !modalView.webContents.isDestroyed()) {
-    if (modalKind === kind && kind === 'menu') { closeModalView(); return; } // alterna
-    if (modalKind === 'menu') closeModalView(); // menu dá lugar ao formulário
+    if (modalKind === kind && (kind === 'menu' || kind === 'settings')) { closeModalView(); return; } // alterna
+    if (modalKind === 'menu' || modalKind === 'settings') closeModalView(); // menu/config dá lugar ao formulário
     else { modalView.webContents.focus(); return; }
   }
   modalKind = kind;
@@ -415,6 +440,7 @@ function activateTab(profileId, tabId) {
     found = store.findTab(p.activeTabId) || store.allTabs().find(x => x.profile.id === p.id);
   }
   if (!found) return;
+  if (found.profile.open === false) store.reopenProfile(found.profile.id);
   if (found.tab.groupId) {
     const g = found.profile.groups.find(x => x.id === found.tab.groupId);
     if (g && g.collapsed) store.setGroupCollapsed(found.profile.id, g.id, false);
@@ -433,12 +459,13 @@ function discardView(tabId) {
   if (v) { for (const w of windows) { try { w.contentView.removeChildView(v); } catch {} } v.webContents.close(); views.delete(tabId); }
 }
 function closeTab(tabId) {
+  if (splitTabId === tabId) splitTabId = null;
   const found = store.findTab(tabId);
   const ownerId = found ? found.profile.id : store.state.activeProfileId;
   discardView(tabId);
   store.closeTab(ownerId, tabId);
   const owner = store.profile(ownerId);
-  const next = (owner && owner.activeTabId && store.findTab(owner.activeTabId)) || store.allTabs()[0];
+  const next = (owner && owner.open !== false && owner.activeTabId && store.findTab(owner.activeTabId)) || store.openTabs()[0];
   if (next) activateTab(next.profile.id, next.tab.id);
   layout(); pushState();
 }
@@ -452,11 +479,11 @@ function activeView() {
 function sweepDormant() {
   const now = Date.now();
   const active = globalActiveTab();
-  for (const { tab } of store.allTabs())
+  for (const { tab } of store.openTabs())
     if (views.has(tab.id) && !tab.pinned && !views.get(tab.id).webContents.isCurrentlyAudible() && shouldDiscard(tab, active ? active.tab.id : null, now, DORMANT_MS))
       discardView(tab.id);
   // Avatar do Muse pode trocar ao mudar de conversa: reconfere as abas do Muse abertas.
-  for (const { tab } of store.allTabs()) if (views.has(tab.id)) probeAvatar(tab);
+  for (const { tab } of store.openTabs()) if (views.has(tab.id)) probeAvatar(tab);
   layout(); pushState();
 }
 
@@ -811,7 +838,7 @@ function groupContextMenu(groupId) {
     { label: 'Desagrupar (manter abas)', click: () => { store.ungroup(profileId, groupId); pushState(); } },
     { label: 'Fechar grupo (' + count + (count === 1 ? ' aba' : ' abas') + ')', click: () => {
         for (const t of store.closeGroup(profileId, groupId)) discardView(t.id);
-        const next = store.allTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id); } },
+        const next = store.openTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id); } },
   ]).popup({ window: win });
 }
 function openProfileModal(p, action) {
@@ -825,6 +852,9 @@ function profileContextMenu(profileId) {
     { label: 'Usar perfil ' + p.name, click: () => activateTab(p.id, p.activeTabId) },
     { label: 'Nova aba neste perfil', click: () => { const t = store.addTab(p.id); activateTab(p.id, t.id); } },
     { type: 'separator' },
+    { label: 'Fechar perfil (preserva login e dados)',
+      enabled: store.state.profiles.filter(x => x.open !== false).length > 1,
+      click: () => closeProfileFully(p.id) },
     { label: 'Editar perfil…', click: () => openProfileModal(p, 'edit') },
     { label: only ? 'Excluir perfil (mantenha um perfil)' : 'Excluir perfil…',
       enabled: !only, click: () => openProfileModal(p, 'delete') },
@@ -834,10 +864,30 @@ function profileContextMenu(profileId) {
     { label: 'Limpar histórico deste perfil', click: () => { store.clearHistory(p.id); pushState(); } },
   ]).popup({ window: win });
 }
+// Fechar perfil: descarta as views e sai da barra; sessão/login/dados
+// ficam intactos para reabrir depois. NÃO é excluir.
+async function closeProfileFully(pid) {
+  const p = store.profile(pid); if (!p) return false;
+  if (p.private) { // privativo: fechar apaga a sessão efêmera
+    if (splitTabId && p.tabs.some(t => t.id === splitTabId)) splitTabId = null;
+    await deleteProfileFully(pid);
+    const next = store.openTabs()[0];
+    if (next) activateTab(next.profile.id, next.tab.id);
+    layout(); pushState(); return true;
+  }
+  const tabIds = p.tabs.map(t => t.id);
+  if (splitTabId && tabIds.includes(splitTabId)) splitTabId = null;
+  if (!store.closeProfile(pid)) return false;
+  for (const id of tabIds) discardView(id);
+  const next = store.openTabs()[0];
+  if (next) activateTab(next.profile.id, next.tab.id);
+  layout(); pushState(); return true;
+}
 async function deleteProfileFully(pid) {
   const p = store.profile(pid);
   if (!p || store.state.profiles.length <= 1) return false;
   for (const t of p.tabs) discardView(t.id);
+  if (splitTabId && p.tabs.some(t => t.id === splitTabId)) splitTabId = null;
   store.deleteProfile(pid);
   try {
     const ses = session.fromPartition(partitionOf(pid));
@@ -948,16 +998,27 @@ function registerIpc() {
         if (p && isProfileEmpty(p) && !(await profileHasLogin(pid))
             && await deleteProfileFully(pid)) removed++;
       }
-    const next = store.allTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id);
+    const next = store.openTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id);
     pushState();
     return { ...publicState(), removedDuplicates: removed };
   });
   on('profile:rename', ({ id, name, color }) => { store.renameProfile(str(id, 64), str(name, 40), str(color, 7)); pushState(); return publicState(); });
   on('profile:delete', async ({ id }) => {
     await deleteProfileFully(str(id, 64));
-    const next = store.allTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id);
+    const next = store.openTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id);
     return publicState();
   });
+  on('profile:close', ({ id }) => { closeProfileFully(str(id, 64)); return publicState(); });
+  on('profile:reopen', ({ id }) => { const p = store.reopenProfile(str(id, 64));
+    if (p) activateTab(p.id, p.activeTabId); return publicState(); });
+  on('settings:startup', ({ mode, urls }) => { store.setStartup(str(mode, 16),
+    Array.isArray(urls) ? urls.map(u => str(u, 4096)) : str(urls, 8192));
+    pushState(); return publicState(); });
+  on('settings:default-browser', () => {
+    if (app.isPackaged) { try { app.setAsDefaultProtocolClient('http'); app.setAsDefaultProtocolClient('https'); } catch {} }
+    // Windows/Linux pedem confirmação no sistema: abre a tela certa.
+    if (process.platform === 'win32') shell.openExternal('ms-settings:defaultapps').catch(() => {});
+    pushState(); return publicState(); });
   on('profile:set', ({ id }) => { const p = store.profile(str(id, 64)); if (p) activateTab(p.id, p.activeTabId); return publicState(); });
   on('profile:tracker', ({ on: enabled }) => { store.setTrackerBlocking(globalActiveTab().profile.id, !!enabled); pushState(); return publicState(); });
   on('tab:add', ({ profileId }) => {
@@ -1002,8 +1063,8 @@ function registerIpc() {
   on('download:cancel', ({ id }) => { const item = downloadItems.get(str(id, 64)); if (item) item.cancel(); return publicState(); });
   on('download:clear', () => { store.clearDownloads(); pushState(); return publicState(); });
   on('panel:toggle', ({ panelId }) => { openPanel(str(panelId, 64)); return publicState(); });
-  on('drawer:toggle', ({ name }) => { const n = str(name, 32); setDrawer(openDrawerId === n ? null : n); return publicState(); });
-  on('drawer:open', ({ name }) => { setDrawer(str(name, 32)); return publicState(); });
+  on('drawer:toggle', ({ name }) => { const n = str(name, 32); if (n === 'settings') setDrawer('settings'); else setDrawer(openDrawerId === n ? null : n); return publicState(); });
+  on('drawer:open', ({ name }) => { if (modalKind === 'settings' && str(name, 32) !== 'settings') closeModalView(); setDrawer(str(name, 32)); return publicState(); });
   on('drawer:close', () => { setDrawer(null); return publicState(); });
   on('ext:open-store', () => { openExtensionStore();
     pushState(); return publicState(); });
@@ -1050,7 +1111,7 @@ function registerIpc() {
   on('group:close', ({ groupId }) => {
     const f = store.findGroup(str(groupId, 64));
     if (f) for (const t of store.closeGroup(f.profile.id, f.group.id)) discardView(t.id);
-    const next = store.allTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id);
+    const next = store.openTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id);
     return publicState(); });
   on('group:ungroup', ({ groupId }) => {
     const f = store.findGroup(str(groupId, 64));
@@ -1081,6 +1142,41 @@ function registerIpc() {
   on('menu:group', ({ groupId }) => { groupContextMenu(str(groupId, 64)); return publicState(); });
   on('menu:profile', ({ id }) => { profileContextMenu(str(id, 64)); return publicState(); });
   on('app:new-window', () => { createWindow(); return publicState(); });
+  on('app:new-private-window', () => { createWindow();
+    const p = store.addPrivateProfile(); activateTab(p.id, p.activeTabId);
+    return publicState(); });
+  on('app:find', () => { if (win && !win.isDestroyed()) {
+      win.webContents.focus(); win.webContents.send('ui:shortcut', 'f'); }
+    return publicState(); });
+  on('app:translate', () => { const a = globalActiveTab();
+    const url = a && /^https?:/i.test(a.tab.url)
+      ? 'https://translate.google.com/translate?sl=auto&tl=pt&u=' + encodeURIComponent(a.tab.url)
+      : 'https://translate.google.com/?sl=auto&tl=pt';
+    const t = store.addTab(a.profile.id, url); activateTab(a.profile.id, t.id);
+    return publicState(); });
+  on('app:split', ({ tabId }) => { const id = str(tabId, 64);
+    if (!id || splitTabId === id) splitTabId = null;
+    else { const f = store.findTab(id);
+      if (f && f.profile.open !== false) { splitTabId = id; ensureView(f.profile, f.tab); } }
+    layout(); pushState(); return publicState(); });
+  on('app:screenshot', async () => { const v = activeView();
+    const img = await v.webContents.capturePage();
+    const r = await dialog.showSaveDialog(win, { title: 'Salvar captura de tela',
+      defaultPath: path.join(app.getPath('downloads'), 'orion-captura.png'),
+      filters: [{ name: 'Imagem PNG', extensions: ['png'] }] });
+    if (!r.canceled && r.filePath) { fs.writeFileSync(r.filePath, img.toPNG());
+      shell.showItemInFolder(r.filePath); }
+    return publicState(); });
+  on('app:clear-data', async () => { const a = globalActiveTab(); const p = a.profile;
+    const r = await dialog.showMessageBox(win, { type: 'warning',
+      title: 'Excluir dados de navegação',
+      message: 'Excluir dados do perfil ' + p.name + '?',
+      detail: 'Histórico e cache: mantém login. Tudo: apaga também cookies e você sai dos sites deste perfil. Favoritos e extensões ficam.',
+      buttons: ['Cancelar', 'Histórico e cache', 'Tudo, incl. login'], defaultId: 0, cancelId: 0 });
+    if (r.response > 0) { store.clearHistory(p.id);
+      const ses = session.fromPartition(partitionOf(p.id));
+      try { await ses.clearCache(); if (r.response === 2) await ses.clearStorageData(); } catch {} }
+    pushState(); return publicState(); });
   on('app:print', () => { activeView().webContents.print(); return publicState(); });
   on('app:fullscreen', () => { win.setFullScreen(!win.isFullScreen()); return publicState(); });
   on('app:about', () => { showAbout(); return publicState(); });
@@ -1136,12 +1232,12 @@ async function runSmoke() {
     const uaOk = /Chrome\/\d+\.0\.0\.0/.test(ua) && !/Electron|Orion/.test(ua);
     // Fluxos principais clicando de verdade: menu Arquivo (view no topo),
     // gaveta de extensões, painel reservado e busca na página.
-    openModalView('menu', { kind: 'file' });
+    openModalView('menu', { kind: 'main' });
     await wait(700);
     const menuInfo = modalView ? await modalView.webContents.executeJavaScript(
       "({ itens: document.querySelectorAll('#main-menu .menu-item').length,"
       + " visivel: !document.getElementById('main-menu').hidden })") : { itens: 0, visivel: false };
-    const menuOk = menuInfo.visivel && menuInfo.itens >= 8;
+    const menuOk = menuInfo.visivel && menuInfo.itens >= 15;
     closeModalView(); await wait(150);
     setDrawer('extensions'); await wait(700);
     const drawerOk = !!drawerView && !drawerView.webContents.isDestroyed()
@@ -1171,9 +1267,10 @@ async function runSmoke() {
 }
 
 function createWindow() {
-  const existing = [...windows].find(w => !w.isDestroyed());
-  if (existing) { if (existing.isMinimized()) existing.restore(); existing.focus(); return existing; }
-  if (!store) store = new Store(path.join(app.getPath('userData'), 'estado.json'));
+  // Nova janela de verdade: compartilha perfis/abas; a view da aba ativa
+  // acompanha a janela focada (layout move a view para ela).
+  if (!store) { store = new Store(path.join(app.getPath('userData'), 'estado.json'));
+    store.applyStartup(); } // "Ao inicializar": nova guia / sessão / sites
   const w = new BrowserWindow({
     width: 1280, height: 820, minWidth: 760, minHeight: 480,
     title: 'Orion Navegador',
@@ -1193,8 +1290,11 @@ function createWindow() {
   for (const ev of ['maximize', 'unmaximize', 'restore', 'enter-full-screen', 'leave-full-screen', 'show'])
     w.on(ev, () => { if (win === w) { layout(); scheduleLayout(); } });
   w.on('focus', () => { win = w; layout(); scheduleLayout(); pushState(); });
-  w.on('closed', () => { windows.delete(w); if (win === w) win = [...windows][0] || null; });
+  w.on('closed', () => { windows.delete(w);
+    if (win === w) { win = [...windows].find(x => !x.isDestroyed()) || null;
+      if (win) { layout(); scheduleLayout(); pushState(); } } });
   w.webContents.once('did-finish-load', () => {
+    win = w;
     const active = globalActiveTab();
     activateTab(active.profile.id, active.tab.id);
     if (!createWindow.timersStarted) {
