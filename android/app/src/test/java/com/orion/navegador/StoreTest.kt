@@ -150,4 +150,77 @@ class StoreTest {
         val s = Store(); val p = s.createProfile("A", 0); s.newTab(p.id)
         s.deleteProfile(p.id); assertEquals(0, s.tabs.size)
     }
+
+    @Test fun fecharUltimaAbaNaoFechaApp() {
+        val s = Store(); val p = s.createProfile("Principal", 0x7C3AED)
+        val t = s.newTab(p.id, "https://example.com")
+        val active = s.closeTabEnsuringTab(t.id) // última aba: abre nova guia
+        assertEquals(1, s.tabs.size)
+        assertEquals(Store.HOME, active.url)
+        assertEquals(p.id, active.profileId)
+        assertEquals(active.id, s.activeTabId)
+        // recentes registrou a fechada
+        assertEquals(1, s.closedTabs.size)
+        assertEquals("https://example.com", s.closedTabs[0].url)
+    }
+    @Test fun fecharPerfilNaoFechaAppEMantemDados() {
+        val s = Store(); val a = s.createProfile("A", 0); val b = s.createProfile("B", 0)
+        s.newTab(a.id, "https://a.com"); s.addFavorite(a.id, "A", "https://a.com")
+        val (removed, active) = s.closeProfileTabsEnsuringTab(a.id)
+        assertEquals(1, removed.size)
+        assertEquals(b.id, active.profileId) // nova guia no outro perfil
+        assertEquals(1, s.tabs.size)
+        assertEquals(2, s.profiles.size)
+        assertEquals(1, s.favorites[a.id]?.size)
+        // único perfil: fecha e reabre nova guia nele mesmo, sem esvaziar
+        val s2 = Store(); val only = s2.createProfile("Só", 0)
+        s2.newTab(only.id, "https://x.com")
+        val (_, active2) = s2.closeProfileTabsEnsuringTab(only.id)
+        assertEquals(only.id, active2.profileId); assertEquals(Store.HOME, active2.url)
+    }
+    @Test fun abaPrivadaNaoPersisteNemEntraEmRecentes() {
+        val s = Store(); val p = s.createProfile("A", 0)
+        s.newTab(p.id, "https://normal.com")
+        val priv = s.newTab(p.id, "https://secreto.com", isPrivate = true)
+        val json = s.toJson()
+        assertFalse(json.contains("secreto.com"))
+        val back = Store.fromJson(json)
+        assertEquals(1, back.tabs.size)
+        assertFalse(back.tabs[0].isPrivate)
+        s.closeTabEnsuringTab(priv.id)
+        assertTrue(s.closedTabs.none { it.url.contains("secreto") })
+        assertEquals(1, s.tabs.size)
+    }
+    @Test fun atalhosLeituraNotasERecentes() {
+        val s = Store(); val p = s.createProfile("A", 0)
+        assertTrue(s.shortcuts[p.id]!!.isNotEmpty()) // grade padrão
+        assertTrue(s.addShortcut(p.id, "Exemplo", "example.com"))
+        assertFalse(s.addShortcut(p.id, "Ruim", ""))
+        s.removeShortcut(p.id, "https://example.com")
+        assertTrue(s.shortcuts[p.id]!!.none { it.url == "https://example.com" })
+        s.addToReadingList(p.id, "Artigo", "https://example.com/artigo")
+        s.addNote(p.id, "lembrar disso")
+        val t = s.newTab(p.id, "https://example.com/pagina")
+        s.closeTab(t.id)
+        val back = Store.fromJson(s.toJson())
+        assertEquals(1, back.readingList[p.id]?.size)
+        assertEquals("lembrar disso", back.notes[p.id]?.first()?.text)
+        assertEquals("https://example.com/pagina", back.closedTabs.first().url)
+        assertTrue(back.shortcuts[p.id]!!.isNotEmpty())
+    }
+    @Test fun corDePerfilSempreOpaca() {
+        val s = Store()
+        val p = s.createProfile("A", 0x7C3AED) // sem alfa na entrada
+        assertEquals(-16777216, p.color and -16777216)
+        val back = Store.fromJson(s.toJson())
+        assertEquals(-16777216, back.profiles[0].color and -16777216)
+    }
+    @Test fun configuracoes0312() {
+        val s = Store(); s.createProfile("A", 0)
+        s.settings.showShortcuts = false; s.settings.pinExtensions = false
+        val back = Store.fromJson(s.toJson())
+        assertFalse(back.settings.showShortcuts)
+        assertFalse(back.settings.pinExtensions)
+        assertTrue(Store.isNewer("v0.3.12", "0.3.11"))
+    }
 }
