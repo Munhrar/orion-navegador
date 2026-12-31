@@ -51,6 +51,38 @@ function parseExtensionId(input) {
   return m ? m[0] : null;
 }
 
+const WEBSTORE_URL = 'https://chromewebstore.google.com/';
+
+// Detecta se a URL é a página de uma extensão na Chrome Web Store
+// (nova: chromewebstore.google.com/detail/<nome>/<id>; antiga:
+// chrome.google.com/webstore/detail/<nome>/<id>). Devolve { id, slug } ou null.
+function detectStoreExtension(url) {
+  let u;
+  try { u = new URL(String(url || '')); } catch { return null; }
+  if (u.protocol !== 'https:') return null;
+  const parts = u.pathname.split('/').filter(Boolean);
+  let rest = null;
+  if (u.hostname === 'chromewebstore.google.com' && parts[0] === 'detail') rest = parts.slice(1);
+  else if (u.hostname === 'chrome.google.com' && parts[0] === 'webstore' && parts[1] === 'detail') rest = parts.slice(2);
+  if (!rest || !rest.length) return null;
+  const id = rest[rest.length - 1];
+  if (!/^[a-p]{32}$/.test(id)) return null;
+  const slug = rest.length > 1 ? rest.slice(0, -1).join('-') : '';
+  return { id, slug };
+}
+
+// Faixa "Instalar no Orion": aparece só na página de uma extensão da loja,
+// sem abrir gaveta. phase: idle|confirm|installing|error|done.
+// Devolve { mode, name } ou null (escondida/dispensada).
+function storeBanner(ext, dismissedId, phase) {
+  if (!ext || !ext.id) return null;
+  if (dismissedId && dismissedId === ext.id && phase !== 'installing') return null;
+  const name = ext.slug ? ext.slug.replace(/-/g, ' ') : 'esta extensão';
+  if (ext.installed) return { mode: 'installed', name };
+  const mode = ['confirm', 'installing', 'error'].includes(phase) ? phase : 'offer';
+  return { mode, name };
+}
+
 // Extrai um .zip (ou .crx, que é zip com cabeçalho) sem dependências.
 // Só métodos stored (0) e deflate (8); rejeita caminho que escape do destino.
 function extractZip(buffer, destDir) {
@@ -233,4 +265,4 @@ function computeLayout({ width, height, chromeH, contentLeft, panelOpen, drawerO
   };
 }
 
-module.exports = { computeLayout, sanitizeIconUrl, isMuseUrl, chooseAvatarCandidate, pickTabIcon, AVATAR_PROBE_SCRIPT, TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };
+module.exports = { computeLayout, sanitizeIconUrl, isMuseUrl, chooseAvatarCandidate, pickTabIcon, AVATAR_PROBE_SCRIPT, TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, detectStoreExtension, storeBanner, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };

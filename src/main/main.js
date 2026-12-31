@@ -5,7 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const { Store, normalizeUrl } = require('./store');
-const { isTrackerUrl, parseExtensionId, extractZip, uniqueFileName, clampZoom, shouldDiscard,
+const { isTrackerUrl, parseExtensionId, detectStoreExtension, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard,
   isMuseUrl, chooseAvatarCandidate, AVATAR_PROBE_SCRIPT, computeLayout } = require('./lib');
 const { PANELS } = require('./panels');
 const { checkForUpdate, downloadUpdate, decideAutoUpdate, launchInstaller, CHECK_INTERVAL_MS, POSTPONE_MS } = require('./updater');
@@ -99,6 +99,9 @@ function publicState() {
     bookmarks: p.bookmarks, history: p.history.slice(0, 100),
     downloads: store.state.downloads.slice(0, 50),
     extensions: p.extensions, trackerBlocking: p.trackerBlocking,
+    // Página de extensão da loja na aba ativa: permite instalar direto.
+    storeExtension: (() => { const d = tab && detectStoreExtension(tab.url);
+      return d ? { ...d, installed: p.extensions.some(e => e.id === d.id) } : null; })(),
     panels: PANELS.map(x => ({ id: x.id, name: x.name, icon: x.icon, kind: x.kind, note: x.note })),
     openPanelId, openDrawerId, findResult,
   };
@@ -395,7 +398,7 @@ async function installExtensionFromBuffer(profile, buffer, source) {
 
 async function installExtensionFromStore(profile, input) {
   const id = parseExtensionId(input);
-  if (!id) throw new Error('não achei um ID válido (32 letras) no que você colou');
+  if (!id) throw new Error('não achei a extensão aí. Cole o endereço completo da página dela na Chrome Web Store (ex.: chromewebstore.google.com/detail/nome/…), ou abra a loja pelo botão acima, entre na página da extensão e toque em “Instalar esta extensão”.');
   const url = 'https://clients2.google.com/service/update2/crx?response=redirect'
     + '&prodversion=131.0.0.0&acceptformat=crx2,crx3'
     + '&x=' + encodeURIComponent('id=' + id + '&installsource=ondemand&uc');
@@ -693,6 +696,13 @@ function registerIpc() {
   on('drawer:toggle', ({ name }) => { const n = str(name, 32); setDrawer(openDrawerId === n ? null : n); return publicState(); });
   on('drawer:open', ({ name }) => { setDrawer(str(name, 32)); return publicState(); });
   on('drawer:close', () => { setDrawer(null); return publicState(); });
+  on('ext:open-store', () => { const p = globalActiveTab().profile;
+    const t = store.addTab(p.id, WEBSTORE_URL); activateTab(p.id, t.id); setDrawer(null);
+    pushState(); return publicState(); });
+  on('ext:install-current', async () => { const a = globalActiveTab();
+    const d = a.tab && detectStoreExtension(a.tab.url);
+    if (!d) throw new Error('a aba atual não é a página de uma extensão da Chrome Web Store. Abra a loja, entre na página da extensão e tente de novo.');
+    await installExtensionFromStore(a.profile, d.id); pushState(); return publicState(); });
   on('ext:install-store', async ({ input }) => {
     await installExtensionFromStore(globalActiveTab().profile, str(input, 2048));
     pushState(); return publicState();

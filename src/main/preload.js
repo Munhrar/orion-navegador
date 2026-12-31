@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('orion', {
   toggleDrawer: (name) => inv('drawer:toggle', { name }),
   openDrawer: (name) => inv('drawer:open', { name }),
   closeDrawer: () => inv('drawer:close'),
+  openExtensionStore: () => inv('ext:open-store'),
+  installCurrentExtension: () => inv('ext:install-current'),
   installExtensionStore: (input) => inv('ext:install-store', { input }),
   installExtensionFile: () => inv('ext:install-file'),
   removeExtension: (extId) => inv('ext:remove', { extId }),
