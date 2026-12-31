@@ -9,6 +9,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
+import android.util.TypedValue
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -33,11 +36,16 @@ import kotlin.concurrent.thread
 class MainActivity : Activity() {
     private lateinit var store: Store
     private lateinit var root: LinearLayout
-    private lateinit var profileBar: LinearLayout
     private lateinit var tabBar: LinearLayout
+    private lateinit var tabScroll: HorizontalScrollView
     private lateinit var address: EditText
     private lateinit var container: FrameLayout
     private lateinit var progress: ProgressBar
+    private lateinit var shieldBtn: ImageButton
+    private lateinit var extensionsBtn: ImageButton
+    private lateinit var backBtn: ImageButton
+    private lateinit var forwardBtn: ImageButton
+    private lateinit var tabCount: TextView
     private val webViews = mutableMapOf<String, WebView>()
     private val iconBitmaps = mutableMapOf<String, Bitmap>() // url -> bitmap (avatar/favicon)
     private val avatarHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -45,7 +53,7 @@ class MainActivity : Activity() {
         override fun run() { probeAvatar(activeTab()); avatarHandler.postDelayed(this, 5000) }
     }
     private var multiProfile = false
-    private val colors = listOf(0x7C3AED, 0xFF8A00, 0x0891B2, 0xDB2777, 0x16A34A, 0x2563EB, 0xDC2626, 0x9333EA)
+    private val colors = listOf(0xFF7C3AED, 0xFFFF8A00, 0xFF0891B2, 0xFFDB2777, 0xFF16A34A, 0xFF2563EB, 0xFFDC2626, 0xFF9333EA).map { it.toInt() } // com alfa: sem alfa o fundo some
     private var bg = Color.parseColor("#17102B")
     private var panel = Color.parseColor("#241547")
     private var fgColor = Color.WHITE
@@ -73,52 +81,152 @@ class MainActivity : Activity() {
             val p = store.createProfile("Principal", colors[0]); store.activeProfileId = p.id
             store.newTab(p.id)
         }
-        if (store.tabsOf(store.activeProfileId).isEmpty()) store.newTab(store.activeProfileId)
-        if (store.settings.startupNewTab) store.newTab(store.activeProfileId)
+        if (store.profiles.none { it.id == store.activeProfileId })
+            store.activeProfileId = store.profiles.first().id
+        if (store.tabs.isEmpty()) store.newTab(store.activeProfileId)
+        if (savedInstanceState == null && store.settings.startupNewTab)
+            store.newTab(store.activeProfileId)
         applyThemeColors()
+        window.statusBarColor = bg; window.navigationBarColor = bg
+        if (store.settings.theme == "light" && Build.VERSION.SDK_INT >= 23)
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                (if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
         buildUi()
-        intent?.data?.toString()?.let { openInNewTab(it) }
+        if (savedInstanceState == null) intent?.data?.toString()?.let { openInNewTab(it) }
         refreshAll()
         avatarHandler.postDelayed(avatarRunnable, 5000)
         if (!multiProfile) showFallbackWarning()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun rounded(fill: Int, radiusDp: Int = 12, stroke: Int? = null): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE; cornerRadius = dp(radiusDp).toFloat()
+            setColor(fill)
+            if (stroke != null) setStroke(dp(2), stroke)
+        }
+    private fun rippleBg(): android.graphics.drawable.Drawable? {
+        val tv = TypedValue()
+        return if (theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true))
+            getDrawable(tv.resourceId) else null
+    }
+    /** Botão de texto normal: sem maiúsculas forçadas, sem largura mínima gigante do Button padrão. */
     private fun btn(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label; setTextColor(fgColor); setBackgroundColor(panel); minWidth = dp(44); minHeight = dp(44)
-        textSize = 14f; setPadding(dp(8), 0, dp(8), 0)
+        text = label; isAllCaps = false; setTextColor(fgColor)
+        background = rounded(panel, 12); minWidth = 0; minimumWidth = 0
+        minHeight = dp(48); minimumHeight = dp(48); textSize = 14f
+        setPadding(dp(14), dp(6), dp(14), dp(6))
         setOnClickListener { onClick() }
     }
+    /** Botão de ícone 48×48dp (alvo de toque), ícone vetorial tingido. */
+    private fun iconBtn(iconRes: Int, description: String, onClick: () -> Unit) =
+        ImageButton(this).apply {
+            setImageResource(iconRes); setColorFilter(fgColor)
+            contentDescription = description; background = rippleBg()
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            setOnClickListener { onClick() }
+        }
     private fun buildUi() {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg) }
-        // Barra de perfis (ilimitados, rolável)
-        val profileScroll = HorizontalScrollView(this)
-        profileBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        profileScroll.addView(profileBar); root.addView(profileScroll)
-        // Barra de navegação
-        val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        nav.addView(btn("‹") { currentWeb()?.takeIf { it.canGoBack() }?.goBack() })
-        nav.addView(btn("›") { currentWeb()?.takeIf { it.canGoForward() }?.goForward() })
-        nav.addView(btn("⟳") { currentWeb()?.reload() })
+        // Insets: targetSdk 35 desenha atrás das barras do sistema; sem isto a
+        // interface sobrepõe relógio/bateria (prints da 0.3.11).
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            insets
+        }
+        // --- Abas no topo (padrão Vivaldi): favicon, título, × dentro da aba, + ---
+        tabScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; setBackgroundColor(bg)
+        }
+        tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(4), dp(4), dp(2))
+        }
+        tabScroll.addView(tabBar)
+        root.addView(tabScroll, LinearLayout.LayoutParams(-1, dp(56)))
+        // --- Barra de endereço: escudo, endereço, recarregar, extensões, menu ---
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(bg); setPadding(dp(2), 0, dp(2), dp(4))
+        }
+        shieldBtn = iconBtn(R.drawable.ic_shield, "Privacidade desta aba") { showShield() }
+        nav.addView(shieldBtn)
         address = EditText(this).apply {
             hint = "Buscar ou digitar endereço"; setTextColor(fgColor); setHintTextColor(muted)
-            setBackgroundColor(panel); setSingleLine(); imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO
+            background = rounded(panel, 24); setSingleLine(); textSize = 15f
+            setPadding(dp(16), 0, dp(16), 0); includeFontPadding = false
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO
             setOnEditorActionListener { _, _, _ -> navigate(address.text.toString()); true }
         }
         nav.addView(address, LinearLayout.LayoutParams(0, dp(44), 1f))
-        nav.addView(btn("⋮") { showMenu() }) // só o ⋮ ao lado da barra, como no desktop
-        root.addView(nav)
-        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; visibility = View.GONE }
-        root.addView(progress, LinearLayout.LayoutParams(-1, dp(3)))
-        // Abas do perfil ativo
-        val tabScroll = HorizontalScrollView(this)
-        tabBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        tabScroll.addView(tabBar); root.addView(tabScroll)
+        nav.addView(iconBtn(R.drawable.ic_reload, "Recarregar") { currentWeb()?.reload() })
+        extensionsBtn = iconBtn(R.drawable.ic_extensions, "Extensões") { showExtensions() }
+        extensionsBtn.visibility = if (store.settings.pinExtensions) View.VISIBLE else View.GONE
+        nav.addView(extensionsBtn)
+        nav.addView(iconBtn(R.drawable.ic_menu_dots, "Menu") { showMenu() })
+        root.addView(nav, LinearLayout.LayoutParams(-1, dp(56)))
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; visibility = View.GONE }
+        root.addView(progress, LinearLayout.LayoutParams(-1, dp(2)))
         container = FrameLayout(this)
         root.addView(container, LinearLayout.LayoutParams(-1, 0, 1f))
+        // --- Barra inferior (padrão Vivaldi): painéis, voltar, início, avançar, contador ---
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(bg); setPadding(dp(4), dp(2), dp(4), dp(2))
+        }
+        fun bottomCell(view: View): LinearLayout = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f)
+            addView(view)
+        }
+        bottom.addView(bottomCell(iconBtn(R.drawable.ic_panels, "Painéis, perfis e serviços Orion") { showPanels() }))
+        backBtn = iconBtn(R.drawable.ic_back, "Voltar") {
+            currentWeb()?.takeIf { it.canGoBack() }?.goBack(); updateChrome() }
+        bottom.addView(bottomCell(backBtn))
+        bottom.addView(bottomCell(iconBtn(R.drawable.ic_home, "Página inicial") { goHome() }))
+        forwardBtn = iconBtn(R.drawable.ic_forward, "Avançar") {
+            currentWeb()?.takeIf { it.canGoForward() }?.goForward(); updateChrome() }
+        bottom.addView(bottomCell(forwardBtn))
+        tabCount = TextView(this).apply {
+            text = "1"; textSize = 13f; setTextColor(fgColor); gravity = Gravity.CENTER
+            background = rounded(panel, 8, muted); includeFontPadding = false
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(30))
+        }
+        val countCell = bottomCell(tabCount)
+        countCell.contentDescription = "Abas abertas"
+        countCell.isClickable = true; countCell.background = rippleBg()
+        countCell.setOnClickListener { showTabOverview() }
+        bottom.addView(countCell)
+        root.addView(bottom, LinearLayout.LayoutParams(-1, dp(56)))
         setContentView(root)
     }
-
+    private fun goHome() {
+        val tab = activeTab() ?: return
+        tab.url = Store.HOME; tab.title = "Nova aba"
+        currentWeb()?.loadDataWithBaseURL(null, homeHtml(tab), "text/html", "UTF-8", null)
+        address.setText(""); save(); refreshTabs()
+    }
+    /** Contador de abas, voltar/avançar e cor do escudo (perfil da aba ativa). */
+    private fun updateChrome() {
+        if (!::tabCount.isInitialized) return
+        tabCount.text = store.tabs.size.toString()
+        val wv = currentWeb()
+        backBtn.alpha = if (wv?.canGoBack() == true) 1f else 0.35f
+        forwardBtn.alpha = if (wv?.canGoForward() == true) 1f else 0.35f
+        val profile = activeTab()?.let { t -> store.profiles.firstOrNull { it.id == t.profileId } }
+        shieldBtn.setColorFilter(profile?.color ?: fgColor)
+        extensionsBtn.visibility = if (store.settings.pinExtensions) View.VISIBLE else View.GONE
+    }
+    private fun destroyTabWebView(t: TabState) {
+        webViews.remove(t.id)?.destroy()
+        if (t.isPrivate && multiProfile) // sessão privada some junto com a aba
+            try { ProfileStore.getInstance().deleteProfile("privado-" + t.id) } catch (_: Throwable) {}
+    }
     private fun activeProfile() = store.profiles.firstOrNull { it.id == store.activeProfileId } ?: store.profiles.first()
     private fun activeTab() = store.tabs.firstOrNull { it.id == store.activeTabId }
         ?: store.tabsOf(activeProfile().id).firstOrNull()
@@ -128,8 +236,10 @@ class MainActivity : Activity() {
         val wv = WebView(this)
         if (multiProfile) {
             try {
-                ProfileStore.getInstance().getOrCreateProfile("perfil-" + tab.profileId)
-                WebViewCompat.setProfile(wv, "perfil-" + tab.profileId)
+                // privada: perfil efêmero próprio, apagado ao fechar a aba
+                val profileName = if (tab.isPrivate) "privado-" + tab.id else "perfil-" + tab.profileId
+                ProfileStore.getInstance().getOrCreateProfile(profileName)
+                WebViewCompat.setProfile(wv, profileName)
             } catch (_: Throwable) { multiProfile = false }
         }
         wv.settings.apply {
@@ -143,6 +253,14 @@ class MainActivity : Activity() {
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                 val url = req.url.toString()
+                if (url.startsWith("orion://")) { // botões da página inicial Orion
+                    runOnUiThread { when (url) {
+                        "orion://adicionar-atalho" -> addShortcutDialog(tab.profileId)
+                        "orion://personalizar" -> customizeHomeDialog(tab.profileId)
+                        "orion://configuracoes" -> showSettings()
+                    } }
+                    return true
+                }
                 if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("about:")) return false
                 return try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))); true } catch (_: Exception) { true }
             }
@@ -153,11 +271,18 @@ class MainActivity : Activity() {
                 return null
             }
             override fun onPageFinished(view: WebView, url: String) {
-                tab.url = url; tab.title = view.title ?: url
+                tab.url = url
+                tab.title = when {
+                    url == Store.HOME || url == "about:blank" -> "Nova aba"
+                    tab.isPrivate -> view.title?.takeIf { it.isNotBlank() } ?: "Aba privada"
+                    else -> view.title?.takeIf { it.isNotBlank() } ?: url
+                }
                 if (!Store.isMuseUrl(url)) tab.icon = null // saiu do Muse: avatar não vale
-                store.addHistory(tab.profileId, tab.title, url); save(); refreshTabs()
+                if (!tab.isPrivate) store.addHistory(tab.profileId, tab.title, url)
+                save(); refreshTabs()
                 if (tab.id == store.activeTabId) address.setText(if (url == Store.HOME) "" else url)
-                collectFavicon(tab); probeAvatar(tab)
+                if (!tab.isPrivate) { collectFavicon(tab); probeAvatar(tab) }
+                updateChrome()
             }
         }
         wv.webChromeClient = object : WebChromeClient() {
@@ -183,13 +308,14 @@ class MainActivity : Activity() {
             }
         }
         wv.setDownloadListener { url, _, contentDisposition, mime, _ -> download(url, contentDisposition, mime) }
-        if (tab.url == Store.HOME) wv.loadDataWithBaseURL(null, homeHtml(tab.profileId), "text/html", "UTF-8", null)
+        if (tab.url == Store.HOME) wv.loadDataWithBaseURL(null, homeHtml(tab), "text/html", "UTF-8", null)
         else wv.loadUrl(tab.url)
         return wv
     }
 
     // Favicon do site (link rel=icon da página) como ícone da aba.
     private fun collectFavicon(tab: TabState) {
+        if (tab.isPrivate) return
         val wv = webViews[tab.id] ?: return
         wv.evaluateJavascript(
             "(function(){var l=document.querySelector('link[rel~=icon]');" +
@@ -201,7 +327,7 @@ class MainActivity : Activity() {
     // Avatar da assistente na página do Muse: só leitura do DOM, na sessão do
     // perfil da aba, sem enviar nada para fora. Sem avatar, fica o favicon.
     private fun probeAvatar(tab: TabState?) {
-        if (tab == null || !Store.isMuseUrl(tab.url)) return
+        if (tab == null || tab.isPrivate || !Store.isMuseUrl(tab.url)) return
         val wv = webViews[tab.id] ?: return
         wv.evaluateJavascript(AVATAR_PROBE_JS) { raw ->
             try {
@@ -225,53 +351,145 @@ class MainActivity : Activity() {
             } catch (_: Exception) { /* sem ícone: aba fica só com o nome do perfil */ }
         }
     }
-    private fun homeHtml(profileId: String): String {
-        val favs = store.favorites[profileId].orEmpty().take(12)
-        val recs = store.history[profileId].orEmpty().take(12)
-        fun items(list: List<Link>) = if (list.isEmpty()) "<p class=muted>Nada aqui ainda.</p>"
-            else list.joinToString("") { "<a href=\"${it.url}\">${it.title.replace("<", "&lt;")}</a>" }
-        val name = (store.profiles.firstOrNull { it.id == profileId }?.name ?: "Orion")
-            .replace("<", "&lt;")
-        val light = store.settings.theme == "light"
-        val bgCss = if (light) "#F3EFFF" else "#17102B"
-        val fgCss = if (light) "#241547" else "#fff"
-        val cardCss = if (light) "#E2D9FF" else "#241547"
-        val linkCss = if (light) "#3B2A6B" else "#E9D5FF"
-        val favHtml = if (store.settings.showFavorites) "<h3>Favoritos</h3>" + items(favs) else ""
-        val recHtml = if (store.settings.showRecents) "<h3>Recentes</h3>" + items(recs) else ""
-        return """<html><head><meta name=viewport content="width=device-width,initial-scale=1">
-        <style>body{background:$bgCss;color:$fgCss;font-family:sans-serif;padding:24px}h1{color:#FF8A00}
-        a{display:block;color:$linkCss;background:$cardCss;padding:14px;margin:8px 0;border-radius:12px;text-decoration:none}
-        .muted{color:#8B7BC7}</style></head><body><h1>Orion Navegador</h1><p class=muted>Perfil: $name</p>
-        $favHtml$recHtml</body></html>"""
-    }
-
-    private fun refreshAll() {
-        activeTab()?.let { store.activeProfileId = it.profileId }
-        refreshProfiles(); refreshTabs(); showActiveTab(); save()
-    }
-    private fun refreshProfiles() {
-        profileBar.removeAllViews()
-        for (p in store.profiles) {
-            val b = btn((if (p.id == store.activeProfileId) "● " else "○ ") + p.name) {
-                store.activeProfileId = p.id
-                if (store.tabsOf(p.id).isEmpty()) store.newTab(p.id)
-                if (store.tab(store.activeTabId)?.profileId != p.id)
-                    store.activeTabId = store.tabsOf(p.id).first().id
-                refreshAll()
-            }
-            b.setBackgroundColor(if (p.id == store.activeProfileId) p.color else panel)
-            b.setOnLongClickListener { profileOptions(p); true }
-            profileBar.addView(b)
-            if (store.tabsOf(p.id).isNotEmpty()) {
-                val x = btn("×") { closeProfileUi(p) }
-                x.contentDescription = "Fechar perfil ${p.name} (mantém login e dados)"
-                profileBar.addView(x)
-            }
+    /** Página inicial Orion: busca, grade de atalhos, favoritos e recentes.
+     *  Layout próprio da família Orion (roxo/laranja), botões Personalizar/Adicionar
+     *  chamam diálogos nativos via orion://. Aba privada: sem favoritos/recentes. */
+    private fun homeHtml(tab: TabState): String {
+        val profileId = tab.profileId
+        fun esc(t: String) = t.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;")
+        val light = store.settings.theme == "light" && !tab.isPrivate
+        val bgCss = when { tab.isPrivate -> "#120A24"; light -> "#F3EFFF"; else -> "#17102B" }
+        val fgCss = if (light) "#241547" else "#FFFFFF"
+        val cardCss = if (light) "#FFFFFF" else "#241547"
+        val mutedCss = if (light) "#5B4A8A" else "#C4B5FD"
+        val searchAction = when (store.settings.searchEngine) {
+            "google" -> "https://www.google.com/search"
+            "bing" -> "https://www.bing.com/search"
+            else -> "https://duckduckgo.com/"
         }
-        profileBar.addView(btn("+ Perfil") { createProfileDialog() })
+        val name = esc(store.profiles.firstOrNull { it.id == profileId }?.name ?: "Orion")
+        val tileColors = listOf("#7C3AED", "#FF8A00", "#0891B2", "#DB2777", "#16A34A", "#2563EB")
+        fun tiles(list: List<Link>) = list.joinToString("") { link ->
+            val initial = esc(link.title.trim().take(1).uppercase().ifBlank { "O" })
+            val color = tileColors[(link.title.hashCode() and Int.MAX_VALUE) % tileColors.size]
+            "<a class=tile href=\"" + esc(link.url) + "\"><span class=avatar style=\"background:" +
+                color + "\">" + initial + "</span><span class=tlabel>" + esc(link.title) + "</span></a>"
+        }
+        fun rows(list: List<Link>) = if (list.isEmpty()) "<p class=muted>Nada aqui ainda.</p>"
+            else list.joinToString("") {
+                "<a class=row href=\"" + esc(it.url) + "\">" + esc(it.title) + "</a>" }
+        val shortcuts = store.shortcuts[profileId].orEmpty()
+        val grid = if (tab.isPrivate) "" else
+            (if (store.settings.showShortcuts)
+                "<div class=grid>" + tiles(shortcuts) +
+                "<a class=tile href=\"orion://adicionar-atalho\"><span class=avatar add>+</span>" +
+                "<span class=tlabel>Adicionar</span></a></div>" else "") +
+            "<div class=actions><a class=chip href=\"orion://personalizar\">Personalizar</a>" +
+            "<a class=chip href=\"orion://adicionar-atalho\">Adicionar atalho</a></div>"
+        val favs = if (!tab.isPrivate && store.settings.showFavorites)
+            "<h3>Favoritos</h3>" + rows(store.favorites[profileId].orEmpty().take(8)) else ""
+        val recs = if (!tab.isPrivate && store.settings.showRecents)
+            "<h3>Recentes</h3>" + rows(store.history[profileId].orEmpty().take(8)) else ""
+        val heading = if (tab.isPrivate) "Aba privada" else "Orion Navegador"
+        val sub = if (tab.isPrivate)
+            "Esta aba tem sessão própria e some ao fechar: nada entra no histórico, " +
+            "nos favoritos ou nas abas recentes."
+            else "Perfil: $name"
+        return """<html><head><meta name=viewport content="width=device-width,initial-scale=1">
+        <style>
+        body{background:$bgCss;color:$fgCss;font-family:sans-serif;margin:0;padding:20px 16px 32px}
+        h1{color:#FF8A00;font-size:26px;margin:8px 0 2px}
+        h3{font-size:16px;margin:22px 0 8px}
+        .muted{color:$mutedCss;font-size:14px;margin:2px 0 14px}
+        form{display:flex;background:$cardCss;border-radius:999px;padding:4px;margin:14px 0 18px}
+        input{flex:1;border:0;background:transparent;color:$fgCss;font-size:16px;padding:10px 14px;outline:none;min-width:0}
+        button{border:0;border-radius:999px;background:#7C3AED;color:#fff;font-size:15px;padding:10px 18px}
+        .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 8px}
+        .tile{display:flex;flex-direction:column;align-items:center;gap:6px;text-decoration:none;color:$fgCss}
+        .avatar{width:52px;height:52px;border-radius:16px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:22px;font-weight:bold}
+        .avatar.add{background:$cardCss;color:#FF8A00;border:2px dashed #7C3AED}
+        .tlabel{font-size:12px;max-width:76px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .actions{display:flex;gap:10px;margin-top:18px}
+        .chip{background:$cardCss;color:$fgCss;border-radius:999px;padding:10px 16px;text-decoration:none;font-size:14px}
+        .row{display:block;color:$fgCss;background:$cardCss;padding:13px 14px;margin:8px 0;border-radius:14px;text-decoration:none;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        </style></head><body>
+        <h1>$heading</h1><p class=muted>$sub</p>
+        <form action="$searchAction" method="get">
+          <input name="q" type="search" placeholder="Buscar na web" autocomplete="off">
+          <button type="submit">Buscar</button>
+        </form>
+        $grid$favs$recs
+        </body></html>"""
     }
+    private fun reloadHomeIfVisible() {
+        val tab = activeTab() ?: return
+        if (tab.url == Store.HOME)
+            currentWeb()?.loadDataWithBaseURL(null, homeHtml(tab), "text/html", "UTF-8", null)
+    }
+    private fun addShortcutDialog(profileId: String) {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        val nameInput = EditText(this).apply { hint = "Nome (ex.: Muse)"; setSingleLine() }
+        val urlInput = EditText(this).apply { hint = "Endereço (ex.: muse.ai)"; setSingleLine() }
+        layout.addView(nameInput); layout.addView(urlInput)
+        AlertDialog.Builder(this).setTitle("Adicionar atalho").setView(layout)
+            .setPositiveButton("Adicionar") { _, _ ->
+                if (store.addShortcut(profileId, nameInput.text.toString(), urlInput.text.toString())) {
+                    save(); reloadHomeIfVisible(); toast("Atalho adicionado.")
+                } else toast("Endereço inválido.")
+            }.setNegativeButton("Cancelar", null).show()
+    }
+    private fun customizeHomeDialog(profileId: String) {
+        val st = store.settings
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8)) }
+        fun toggle(label: String, get: () -> Boolean, set: (Boolean) -> Unit): Button {
+            lateinit var b: Button
+            b = btn("") { set(!get()); b.text = "$label: ${if (get()) "ligado" else "desligado"}"
+                save(); reloadHomeIfVisible() }
+            b.text = "$label: ${if (get()) "ligado" else "desligado"}"
+            b.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            return b
+        }
+        layout.addView(toggle("Grade de atalhos", { st.showShortcuts }, { st.showShortcuts = it }))
+        layout.addView(toggle("Favoritos", { st.showFavorites }, { st.showFavorites = it }))
+        layout.addView(toggle("Recentes", { st.showRecents }, { st.showRecents = it }))
+        layout.addView(TextView(this).apply {
+            text = "Remover atalho:"; setTextColor(fgColor); textSize = 15f
+            setPadding(0, dp(14), 0, dp(4)) })
+        val list = store.shortcuts[profileId].orEmpty()
+        if (list.isEmpty()) layout.addView(TextView(this).apply {
+            text = "Nenhum atalho."; setTextColor(muted); textSize = 14f })
+        for (link in list) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(TextView(this).apply {
+                text = link.title; setTextColor(fgColor); textSize = 15f; setSingleLine()
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
+                gravity = Gravity.CENTER_VERTICAL })
+            row.addView(iconBtn(R.drawable.ic_plus, "Remover atalho ${link.title}") {
+                store.removeShortcut(profileId, link.url); save(); reloadHomeIfVisible()
+                toast("Atalho removido.") }.apply { rotation = 45f })
+            layout.addView(row)
+        }
+        AlertDialog.Builder(this).setTitle("Personalizar página inicial")
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setPositiveButton("Fechar", null).show()
+    }
+    private fun refreshAll() {
+        if (store.tabs.isEmpty()) { // nunca fica sem aba (nem fecha o app)
+            val p = store.profiles.firstOrNull { it.id == store.activeProfileId }
+                ?: store.profiles.firstOrNull() ?: store.createProfile("Principal", colors[0])
+            store.activeProfileId = p.id; store.newTab(p.id)
+        }
+        activeTab()?.let { store.activeProfileId = it.profileId }
+        refreshTabs(); showActiveTab(); updateChrome(); save()
+    }
+    /** Abas no topo: chip com favicon/avatar, título curto, ponto da cor do
+     *  perfil e × DENTRO do chip (48dp, botão próprio que consome o toque). */
     private fun refreshTabs() {
+        if (!::tabBar.isInitialized) return
         tabBar.removeAllViews()
         val emitted = mutableSetOf<String>()
         for (t in store.tabs) { // abas de todos os perfis, lado a lado
@@ -279,43 +497,87 @@ class MainActivity : Activity() {
             val g = store.group(t.groupId)
             if (g != null && emitted.add(g.id)) {
                 val count = store.tabs.count { it.groupId == g.id }
-                val gProfile = store.profiles.firstOrNull { it.id == g.profileId }
-                val head = btn((if (g.collapsed) "▸ " else "▾ ") + g.name +
-                    (if (gProfile != null) " · " + gProfile.name else "") + " (" + count + ")") {
-                    store.setGroupCollapsed(g.id); refreshAll()
+                val head = TextView(this).apply {
+                    text = (if (g.collapsed) "▸ " else "▾ ") + g.name + " (" + count + ")"
+                    textSize = 13f; setTextColor(Color.WHITE); setSingleLine()
+                    ellipsize = TextUtils.TruncateAt.END; includeFontPadding = false
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = rounded(g.color, 12)
+                    setPadding(dp(12), 0, dp(12), 0)
+                    maxWidth = dp(180)
+                    layoutParams = LinearLayout.LayoutParams(-2, dp(48)).apply {
+                        setMargins(dp(3), 0, dp(3), 0) }
+                    isClickable = true
+                    setOnClickListener { store.setGroupCollapsed(g.id); refreshAll() }
+                    setOnLongClickListener { groupOptions(g); true }
                 }
-                head.setBackgroundColor(g.color)
-                head.setOnLongClickListener { groupOptions(g); true }
                 tabBar.addView(head)
             }
             if (g != null && g.collapsed && t.id != store.activeTabId) continue
-            val label = (t.title.ifBlank { "Nova aba" }).take(16)
-            val b = btn((if (t.id == store.activeTabId) "● " else "") + label +
-                (if (profile != null) " · " + profile.name else "")) {
-                store.activeTabId = t.id; refreshAll()
+            val active = t.id == store.activeTabId
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = rounded(
+                    when { t.isPrivate -> Color.parseColor("#2A1650"); active -> panel
+                           else -> Color.TRANSPARENT }, 12,
+                    when { t.isPrivate -> Color.parseColor("#FF8A00")
+                           active && profile != null -> profile.color
+                           else -> null })
+                layoutParams = LinearLayout.LayoutParams(dp(176), dp(48)).apply {
+                    setMargins(dp(3), 0, dp(3), 0) }
+                isClickable = true
+                setOnClickListener { store.activeTabId = t.id; refreshAll() }
+                setOnLongClickListener { tabOptions(t); true }
             }
-            // cor do perfil da aba; grupo mantém a cor do grupo quando ativa
-            b.setBackgroundColor(when {
-                t.id == store.activeTabId && g != null -> g.color
-                t.id == store.activeTabId && profile != null -> profile.color
-                else -> panel
-            })
-            // ícone: avatar do Muse ou favicon do site
+            val iconView = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply {
+                    setMargins(dp(10), 0, dp(6), 0) }
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }
             val iconUrl = store.tabIcon(t)
             val bmp = (iconUrl?.let { iconBitmaps[it] }) ?: iconBitmaps["fav:" + t.id]
-            if (bmp != null) {
-                val d = BitmapDrawable(resources, Bitmap.createScaledBitmap(bmp, dp(20), dp(20), true))
-                b.setCompoundDrawablesWithIntrinsicBounds(d, null, null, null)
-                b.compoundDrawablePadding = dp(6)
-            } else if (iconUrl != null) loadIconBitmap(iconUrl)
-            b.setOnLongClickListener { tabOptions(t); true }
-            tabBar.addView(b)
-            val x = btn("×") { closeTabUi(t) }
-            x.contentDescription = "Fechar aba ${t.title.ifBlank { "Nova aba" }}"
-            tabBar.addView(x)
+            if (bmp != null) iconView.setImageBitmap(bmp)
+            else {
+                iconView.setImageResource(
+                    if (t.isPrivate) R.drawable.ic_private else R.mipmap.ic_launcher)
+                if (t.isPrivate) iconView.setColorFilter(Color.parseColor("#FF8A00"))
+                if (iconUrl != null && !t.isPrivate) loadIconBitmap(iconUrl)
+            }
+            chip.addView(iconView)
+            chip.addView(TextView(this).apply {
+                text = when {
+                    t.isPrivate && (t.title.isBlank() || t.title == "Nova aba") -> "Aba privada"
+                    t.title.isBlank() || t.title == "about:blank" -> "Nova aba"
+                    else -> t.title
+                }
+                textSize = 13f; setTextColor(fgColor); setSingleLine()
+                ellipsize = TextUtils.TruncateAt.END; includeFontPadding = false
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+            })
+            if (profile != null && !t.isPrivate) chip.addView(View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL; setColor(profile.color) }
+                layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+                    setMargins(dp(2), 0, dp(2), 0) }
+                contentDescription = "Perfil ${profile.name}"
+            })
+            // × dentro da aba: alvo próprio de 48dp, fecha só esta aba
+            chip.addView(TextView(this).apply {
+                text = "×"; textSize = 20f; setTextColor(muted)
+                gravity = Gravity.CENTER; includeFontPadding = false
+                background = rippleBg(); isClickable = true
+                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+                contentDescription = "Fechar aba ${t.title.ifBlank { "Nova aba" }}"
+                setOnClickListener { closeTabUi(t) }
+            })
+            tabBar.addView(chip)
+            if (active) tabScroll.post {
+                tabScroll.smoothScrollTo(maxOf(0, chip.left - dp(24)), 0) }
         }
-        tabBar.addView(btn("+") { store.newTab(activeProfile().id); refreshAll() })
-        tabBar.addView(btn("▦ Grupo") { createGroupDialog(null) })
+        tabBar.addView(iconBtn(R.drawable.ic_plus, "Nova aba") {
+            store.newTab(activeProfile().id); refreshAll() })
+        updateChrome()
     }
     private fun createGroupDialog(tab: TabState?) {
         val input = EditText(this).apply { hint = "Nome do grupo (ex.: Estudo)" }
@@ -360,29 +622,32 @@ class MainActivity : Activity() {
                 5 -> AlertDialog.Builder(this).setTitle("Fechar grupo ${g.name}?")
                     .setMessage("Fecha as $count abas do grupo. Não tem volta.")
                     .setPositiveButton("Fechar grupo") { _, _ ->
-                        store.closeGroup(g.id).forEach { webViews.remove(it.id)?.destroy() }
-                        if (store.tabs.isEmpty()) store.newTab(activeProfile().id)
-                        if (store.tabs.none { it.id == store.activeTabId })
-                            store.activeTabId = store.tabs.first().id
-                        refreshAll()
+                        store.closeGroup(g.id).forEach { destroyTabWebView(it) }
+                        refreshAll() // refreshAll garante uma aba restante
                     }.setNegativeButton("Cancelar", null).show()
             }
         }.show()
     }
-    /** × da aba: fecha de verdade; última aba fecha o Orion (dados ficam). */
+    /** × da aba: fecha só a aba; se for a última, abre nova guia no mesmo
+     *  perfil. Fechar aba nunca fecha o aplicativo (erro da 0.3.11). */
     private fun closeTabUi(t: TabState) {
-        webViews.remove(t.id)?.destroy()
-        store.closeTab(t.id)
-        if (store.tabs.isEmpty()) { save(); finish(); return }
-        if (store.tabs.none { it.id == store.activeTabId })
-            store.activeTabId = store.tabs.last().id
+        destroyTabWebView(t)
+        store.closeTabEnsuringTab(t.id)
         refreshAll()
     }
-    /** × do perfil: fecha as abas dele, sem excluir login/dados. */
+    /** Fechar perfil é ação separada do × da aba, com confirmação, e nunca
+     *  fecha o app: sem abas restantes, abre nova guia em outro perfil. */
     private fun closeProfileUi(p: Profile) {
-        store.closeProfileTabs(p.id).forEach { webViews.remove(it.id)?.destroy() }
-        if (store.tabs.isEmpty()) { save(); finish(); return }
-        refreshAll()
+        val count = store.tabsOf(p.id).size
+        if (count == 0) { toast("O perfil ${p.name} já está fechado."); return }
+        AlertDialog.Builder(this).setTitle("Fechar o perfil ${p.name}?")
+            .setMessage("Fecha $count aba(s) deste perfil. Login, favoritos e dados " +
+                "ficam guardados; tocar no perfil reabre. O Orion continua aberto.")
+            .setPositiveButton("Fechar perfil") { _, _ ->
+                val (removed, _) = store.closeProfileTabsEnsuringTab(p.id)
+                removed.forEach { destroyTabWebView(it) }
+                refreshAll()
+            }.setNegativeButton("Cancelar", null).show()
     }
     private fun showActiveTab() {
         val tab = activeTab() ?: return
@@ -398,12 +663,13 @@ class MainActivity : Activity() {
         val tab = activeTab() ?: return
         val url = Store.normalizeUrl(input, store.settings.searchEngine); tab.url = url
         val wv = currentWeb() ?: return
-        if (url == Store.HOME) wv.loadDataWithBaseURL(null, homeHtml(tab.profileId), "text/html", "UTF-8", null) else wv.loadUrl(url)
+        if (url == Store.HOME) wv.loadDataWithBaseURL(null, homeHtml(tab), "text/html", "UTF-8", null) else wv.loadUrl(url)
         save()
     }
     private fun openInNewTab(url: String) { val t = store.newTab(activeProfile().id, url); store.activeTabId = t.id; refreshAll() }
     private fun favoriteCurrent() {
         val tab = activeTab() ?: return
+        if (tab.isPrivate) return toast("Aba privada não entra nos favoritos.")
         if (tab.url == Store.HOME) return toast("Abra um site para favoritar.")
         store.addFavorite(tab.profileId, tab.title, tab.url); save(); toast("Favoritado neste perfil.")
     }
@@ -461,7 +727,7 @@ class MainActivity : Activity() {
                 3 -> AlertDialog.Builder(this).setTitle("Excluir ${p.name}?")
                     .setMessage("Apaga o perfil, suas abas, favoritos, histórico e os dados de login dele.")
                     .setPositiveButton("Excluir") { _, _ ->
-                        store.tabsOf(p.id).forEach { webViews.remove(it.id)?.destroy() }
+                        store.tabsOf(p.id).forEach { destroyTabWebView(it) }
                         if (multiProfile) try { ProfileStore.getInstance().deleteProfile("perfil-" + p.id) } catch (_: Throwable) {}
                         store.deleteProfile(p.id)
                         if (store.profiles.isEmpty()) { val np = store.createProfile("Principal", colors[0]); store.activeProfileId = np.id }
@@ -472,6 +738,16 @@ class MainActivity : Activity() {
         }.show()
     }
     private fun tabOptions(t: TabState) {
+        if (t.isPrivate) {
+            AlertDialog.Builder(this).setTitle("Aba privada")
+                .setItems(arrayOf("Fechar aba privada", "Duplicar aba privada")) { _, i ->
+                    when (i) {
+                        0 -> closeTabUi(t)
+                        1 -> { store.newTab(t.profileId, t.url, isPrivate = true); refreshAll() }
+                    }
+                }.show()
+            return
+        }
         val groups = store.groupsOf(t.profileId)
         val profile = store.profiles.firstOrNull { it.id == t.profileId }
         val items = mutableListOf("Fechar aba", "Duplicar aba", "Novo grupo com esta aba",
@@ -479,7 +755,8 @@ class MainActivity : Activity() {
             "Abrir nova aba em outro perfil")
         groups.forEach { items.add((if (t.groupId == it.id) "✓ " else "") + "Grupo: " + it.name) }
         if (t.groupId != null) items.add("Tirar do grupo")
-        AlertDialog.Builder(this).setTitle(t.title.ifBlank { "Aba" })
+        AlertDialog.Builder(this).setTitle(
+            if (t.isPrivate) "Aba privada" else t.title.ifBlank { "Aba" })
             .setItems(items.toTypedArray()) { _, i ->
                 when {
                     i == 0 -> closeTabUi(t)
@@ -489,7 +766,7 @@ class MainActivity : Activity() {
                     i == 2 -> createGroupDialog(t)
                     i == 3 -> chooseProfile("Trocar perfil desta aba") { target ->
                         if (target.id != t.profileId) {
-                            webViews.remove(t.id)?.destroy() // sessão antiga fecha
+                            destroyTabWebView(t) // sessão antiga fecha
                             store.setTabProfile(t.id, target.id)
                             refreshAll() // recarrega na sessão do novo perfil
                         }
@@ -508,65 +785,316 @@ class MainActivity : Activity() {
             .setItems(store.profiles.map { it.name }.toTypedArray()) { _, i -> onPick(store.profiles[i]) }
             .setNegativeButton("Cancelar", null).show()
     }
-    // Menu ⋮ por categorias com submenu (como o desktop); Configurações abre direto.
-    private fun showMenu() {
-        val cats = arrayOf("Guias e janelas", "Perfil", "Página", "Ferramentas",
-            "Configurações", "Ajuda")
-        AlertDialog.Builder(this).setTitle("Orion Navegador").setItems(cats) { _, i ->
-            when (i) {
-                0 -> submenu("Guias e janelas", arrayOf(
-                    "Nova aba (perfil da aba atual)", "Nova aba em outro perfil",
-                    "Novo grupo de abas", "Fechar aba atual")) { j -> when (j) {
-                    0 -> { store.newTab(activeProfile().id); refreshAll() }
-                    1 -> chooseProfile("Nova aba em qual perfil?") { target ->
-                        val nt = store.newTab(target.id); store.activeTabId = nt.id; refreshAll() }
-                    2 -> createGroupDialog(null)
-                    3 -> activeTab()?.let { closeTabUi(it) }
-                } }
-                1 -> submenu("Perfil — ${activeProfile().name}", arrayOf(
-                    "Novo perfil (sem limite)", "Opções do perfil atual",
-                    "Favoritos do perfil", "Histórico do perfil")) { j -> when (j) {
-                    0 -> createProfileDialog()
-                    1 -> profileOptions(activeProfile())
-                    2 -> showLinks("Favoritos — ${activeProfile().name}",
-                        store.favorites[activeProfile().id].orEmpty())
-                    3 -> showLinks("Histórico — ${activeProfile().name}",
-                        store.history[activeProfile().id].orEmpty())
-                } }
-                2 -> submenu("Página", arrayOf(
-                    "Favoritar página", "Recarregar", "Compartilhar endereço",
-                    "Zoom: diminuir", "Zoom: 100%", "Zoom: aumentar")) { j -> when (j) {
-                    0 -> favoriteCurrent()
-                    1 -> currentWeb()?.reload()
-                    2 -> activeTab()?.let { t ->
-                        startActivity(Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"; putExtra(Intent.EXTRA_TEXT, t.url) }) }
-                    3 -> setFontScale(store.settings.fontScale - 10)
-                    4 -> setFontScale(100)
-                    5 -> setFontScale(store.settings.fontScale + 10)
-                } }
-                3 -> submenu("Ferramentas", arrayOf(
-                    "Serviços Orion", "Downloads", "Extensões",
-                    "Pausar abas inativas (economia)")) { j -> when (j) {
-                    0 -> showServices()
-                    1 -> try { startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }
-                        catch (_: Exception) { toast("Downloads do sistema indisponível.") }
-                    2 -> showExtensions()
-                    3 -> pauseInactiveTabs()
-                } }
-                4 -> showSettings()
-                5 -> submenu("Ajuda", arrayOf(
-                    "Verificar atualização", "Página do criador no GitHub",
-                    "Repositório do Orion Navegador", "Relatar um problema",
-                    "Sobre o Orion Navegador")) { j -> when (j) {
-                    0 -> checkUpdate()
-                    1 -> openInNewTab("https://github.com/Munhrar")
-                    2 -> openInNewTab("https://github.com/Munhrar/orion-navegador")
-                    3 -> openInNewTab("https://github.com/Munhrar/orion-navegador/issues")
-                    4 -> showAbout()
-                } }
+    /** Linha de menu/painel Orion: ícone próprio + rótulo, 52dp de toque. */
+    private fun menuRow(iconRes: Int, label: String, onClick: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(16), 0)
+            layoutParams = LinearLayout.LayoutParams(-1, dp(52))
+            isClickable = true; background = rippleBg()
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(iconRes); setColorFilter(fgColor)
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply {
+                    setMargins(0, 0, dp(16), 0) }
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = label; textSize = 16f; setTextColor(fgColor); setSingleLine()
+                ellipsize = TextUtils.TruncateAt.END; includeFontPadding = false
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            })
+            setOnClickListener { onClick() }
+        }
+    private fun sectionTitle(label: String) = TextView(this).apply {
+        text = label; textSize = 13f; setTextColor(muted)
+        setPadding(dp(16), dp(14), dp(16), dp(4)); includeFontPadding = false
+    }
+    /** Painéis (barra inferior): perfis ilimitados + serviços Orion. */
+    private fun showPanels() {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        layout.addView(sectionTitle("PERFIS — toque para trocar, × fecha sem excluir"))
+        lateinit var dialog: AlertDialog
+        for (profile in store.profiles) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), 0, dp(4), 0)
+                layoutParams = LinearLayout.LayoutParams(-1, dp(56))
             }
-        }.show()
+            row.addView(View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL; setColor(profile.color) }
+                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply {
+                    setMargins(0, 0, dp(14), 0) }
+            })
+            val count = store.tabsOf(profile.id).size
+            row.addView(TextView(this).apply {
+                text = profile.name + (if (profile.id == store.activeProfileId) "  •  atual" else "") +
+                    "\n" + if (count == 0) "fechado — toque para reabrir" else "$count aba(s) aberta(s)"
+                textSize = 15f; setTextColor(fgColor); includeFontPadding = false
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                isClickable = true; background = rippleBg()
+                setOnClickListener {
+                    store.activeProfileId = profile.id
+                    if (store.tabsOf(profile.id).isEmpty()) store.newTab(profile.id)
+                    else if (store.tab(store.activeTabId)?.profileId != profile.id)
+                        store.activeTabId = store.tabsOf(profile.id).first().id
+                    refreshAll(); dialog.dismiss()
+                }
+                setOnLongClickListener { dialog.dismiss(); profileOptions(profile); true }
+            })
+            if (count > 0) row.addView(TextView(this).apply {
+                text = "×"; textSize = 20f; setTextColor(muted); gravity = Gravity.CENTER
+                includeFontPadding = false; isClickable = true; background = rippleBg()
+                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+                contentDescription = "Fechar perfil ${profile.name}"
+                setOnClickListener { dialog.dismiss(); closeProfileUi(profile) }
+            })
+            layout.addView(row)
+        }
+        layout.addView(menuRow(R.drawable.ic_plus, "Novo perfil (sem limite)") {
+            dialog.dismiss(); createProfileDialog() })
+        layout.addView(sectionTitle("SERVIÇOS ORION"))
+        layout.addView(menuRow(R.drawable.ic_panels, "Serviços Orion") {
+            dialog.dismiss(); showServices() })
+        dialog = AlertDialog.Builder(this).setTitle("Painéis Orion")
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setNegativeButton("Fechar", null).create()
+        dialog.show()
+    }
+    /** Contador de abas: lista de abas abertas com × próprio. */
+    private fun showTabOverview() {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lateinit var dialog: AlertDialog
+        for (t in store.tabs) {
+            val profile = store.profiles.firstOrNull { it.id == t.profileId }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), 0, dp(4), 0)
+                layoutParams = LinearLayout.LayoutParams(-1, dp(56))
+                if (t.id == store.activeTabId) setBackgroundColor(panel)
+            }
+            row.addView(View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (t.isPrivate) Color.parseColor("#FF8A00")
+                             else profile?.color ?: muted) }
+                layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply {
+                    setMargins(0, 0, dp(14), 0) }
+            })
+            row.addView(TextView(this).apply {
+                text = (t.title.ifBlank { "Nova aba" }) + "\n" +
+                    (if (t.isPrivate) "Aba privada" else profile?.name ?: "")
+                textSize = 15f; setTextColor(fgColor); includeFontPadding = false
+                maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                isClickable = true; background = rippleBg()
+                setOnClickListener { store.activeTabId = t.id; refreshAll(); dialog.dismiss() }
+                setOnLongClickListener { dialog.dismiss(); tabOptions(t); true }
+            })
+            row.addView(TextView(this).apply {
+                text = "×"; textSize = 20f; setTextColor(muted); gravity = Gravity.CENTER
+                includeFontPadding = false; isClickable = true; background = rippleBg()
+                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+                contentDescription = "Fechar aba ${t.title.ifBlank { "Nova aba" }}"
+                setOnClickListener { closeTabUi(t); dialog.dismiss(); showTabOverview() }
+            })
+            layout.addView(row)
+        }
+        layout.addView(menuRow(R.drawable.ic_plus, "Nova aba") {
+            store.newTab(activeProfile().id); refreshAll(); dialog.dismiss() })
+        dialog = AlertDialog.Builder(this).setTitle("Abas abertas (${store.tabs.size})")
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setNegativeButton("Fechar", null).create()
+        dialog.show()
+    }
+    /** Escudo: estado de privacidade da aba/perfil atual. */
+    private fun showShield() {
+        val tab = activeTab(); val st = store.settings
+        val msg = buildString {
+            append(if (tab?.isPrivate == true)
+                "Aba privada: sessão efêmera, some ao fechar e não entra no histórico.\n\n"
+                else "Perfil: ${activeProfile().name} — login e dados isolados dos outros perfis.\n\n")
+            append("Bloquear rastreadores conhecidos: ${if (st.blockTrackers) "ligado" else "desligado"}\n")
+            append("Bloquear cookies de terceiros: ${if (st.blockThirdPartyCookies) "ligado" else "desligado"}\n")
+            append("Permissões dos sites: ${if (st.permissionsAsk) "perguntar" else "negar"}")
+        }
+        AlertDialog.Builder(this).setTitle("Privacidade").setMessage(msg)
+            .setPositiveButton("Configurações") { _, _ -> showSettings() }
+            .setNegativeButton("Fechar", null).show()
+    }
+    private fun newPrivateTab() {
+        if (!multiProfile) {
+            AlertDialog.Builder(this).setTitle("Aba privada indisponível")
+                .setMessage("Neste aparelho o WebView não isola sessões, então uma aba " +
+                    "privada de verdade não é possível — o Orion não finge. Atualize o " +
+                    "Android System WebView na Play Store e tente de novo.")
+                .setPositiveButton("Entendi", null).show()
+            return
+        }
+        store.newTab(activeProfile().id, Store.HOME, isPrivate = true)
+        refreshAll()
+    }
+    private fun showRecentTabs() {
+        if (store.closedTabs.isEmpty()) return toast("Nenhuma aba fechada recentemente.")
+        AlertDialog.Builder(this).setTitle("Abas recentes")
+            .setItems(store.closedTabs.map { c ->
+                val p = store.profiles.firstOrNull { it.id == c.profileId }
+                c.title + (if (p != null) "  •  " + p.name else "")
+            }.toTypedArray()) { _, i ->
+                val c = store.closedTabs[i]
+                val t = store.newTab(c.profileId, c.url); store.activeTabId = t.id
+                store.closedTabs.removeAt(i); refreshAll()
+            }.setNegativeButton("Fechar", null).show()
+    }
+    private fun showTabStacks() {
+        val groups = store.groups
+        val items = mutableListOf("Novo grupo de abas (pilha)")
+        groups.forEach { g ->
+            val count = store.tabs.count { it.groupId == g.id }
+            val p = store.profiles.firstOrNull { it.id == g.profileId }
+            items.add((if (g.collapsed) "▸ " else "▾ ") + g.name + " (" + count + ")" +
+                (if (p != null) "  •  " + p.name else ""))
+        }
+        AlertDialog.Builder(this).setTitle("Pilha de abas")
+            .setItems(items.toTypedArray()) { _, i ->
+                if (i == 0) createGroupDialog(null) else groupOptions(groups[i - 1])
+            }.setNegativeButton("Fechar", null).show()
+    }
+    private fun showReadingList() {
+        val profile = activeProfile()
+        val list = store.readingList[profile.id].orEmpty()
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lateinit var dialog: AlertDialog
+        layout.addView(menuRow(R.drawable.ic_plus, "Adicionar página atual") {
+            val tab = activeTab()
+            if (tab == null || tab.isPrivate || !tab.url.startsWith("http"))
+                toast("Abra um site para adicionar à lista de leitura.")
+            else {
+                store.addToReadingList(tab.profileId, tab.title, tab.url); save()
+                toast("Adicionado à lista de leitura.")
+            }
+            dialog.dismiss()
+        })
+        if (list.isEmpty()) layout.addView(sectionTitle("Nada aqui ainda neste perfil."))
+        for (link in list) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), 0, dp(4), 0)
+                layoutParams = LinearLayout.LayoutParams(-1, dp(52))
+            }
+            row.addView(TextView(this).apply {
+                text = link.title; textSize = 15f; setTextColor(fgColor); setSingleLine()
+                ellipsize = TextUtils.TruncateAt.END; includeFontPadding = false
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                isClickable = true; background = rippleBg()
+                setOnClickListener { dialog.dismiss(); openInNewTab(link.url) }
+            })
+            row.addView(TextView(this).apply {
+                text = "×"; textSize = 20f; setTextColor(muted); gravity = Gravity.CENTER
+                includeFontPadding = false; isClickable = true; background = rippleBg()
+                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+                contentDescription = "Remover da lista de leitura"
+                setOnClickListener {
+                    store.removeFromReadingList(profile.id, link.url); save()
+                    dialog.dismiss(); showReadingList() }
+            })
+            layout.addView(row)
+        }
+        dialog = AlertDialog.Builder(this).setTitle("Lista de leitura — ${profile.name}")
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setNegativeButton("Fechar", null).create()
+        dialog.show()
+    }
+    private fun showNotes() {
+        val profile = activeProfile()
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lateinit var dialog: AlertDialog
+        layout.addView(menuRow(R.drawable.ic_plus, "Nova nota") {
+            dialog.dismiss()
+            val input = EditText(this).apply {
+                hint = "Escreva a nota"; minLines = 3; gravity = Gravity.TOP }
+            AlertDialog.Builder(this).setTitle("Nova nota — ${profile.name}").setView(input)
+                .setPositiveButton("Salvar") { _, _ ->
+                    store.addNote(profile.id, input.text.toString()); save(); showNotes() }
+                .setNegativeButton("Cancelar", null).show()
+        })
+        val list = store.notes[profile.id].orEmpty()
+        if (list.isEmpty()) layout.addView(sectionTitle("Nenhuma nota neste perfil."))
+        for (note in list) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(6), dp(4), dp(6))
+            }
+            row.addView(TextView(this).apply {
+                text = note.text; textSize = 15f; setTextColor(fgColor)
+                includeFontPadding = false
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            })
+            row.addView(TextView(this).apply {
+                text = "×"; textSize = 20f; setTextColor(muted); gravity = Gravity.CENTER
+                includeFontPadding = false; isClickable = true; background = rippleBg()
+                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+                contentDescription = "Apagar nota"
+                setOnClickListener {
+                    store.deleteNote(profile.id, note.at); save()
+                    dialog.dismiss(); showNotes() }
+            })
+            layout.addView(row)
+        }
+        dialog = AlertDialog.Builder(this).setTitle("Notas — ${profile.name}")
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setNegativeButton("Fechar", null).create()
+        dialog.show()
+    }
+    private fun requestDefaultBrowser() {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val rm = getSystemService(android.app.role.RoleManager::class.java)
+                if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_BROWSER)) {
+                    if (rm.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER))
+                        toast("O Orion já é o navegador padrão.")
+                    else startActivity(rm.createRequestRoleIntent(
+                        android.app.role.RoleManager.ROLE_BROWSER))
+                    return
+                }
+            }
+            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+        } catch (_: Exception) {
+            try { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
+            catch (_: Exception) { toast("Não foi possível abrir as configurações do Android.") }
+        }
+    }
+    /** Menu principal Orion: só itens funcionais, identidade própria.
+     *  Boas práticas de navegador móvel como inspiração, sem cópia de outro app. */
+    private fun showMenu() {
+        val profile = activeProfile()
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lateinit var dialog: AlertDialog
+        fun row(icon: Int, label: String, action: () -> Unit) {
+            layout.addView(menuRow(icon, label) { action(); dialog.dismiss() })
+        }
+        row(R.drawable.ic_plus, "Nova aba") { store.newTab(profile.id); refreshAll() }
+        row(R.drawable.ic_private, "Nova aba privada") { newPrivateTab() }
+        row(R.drawable.ic_profiles, "Perfis e serviços Orion") { showPanels() }
+        row(R.drawable.ic_stack, "Pilha de abas") { showTabStacks() }
+        row(R.drawable.ic_recent, "Abas recentes") { showRecentTabs() }
+        row(R.drawable.ic_star, "Favoritos") {
+            showLinks("Favoritos — ${profile.name}", store.favorites[profile.id].orEmpty()) }
+        row(R.drawable.ic_recent, "Histórico") {
+            showLinks("Histórico — ${profile.name}", store.history[profile.id].orEmpty()) }
+        row(R.drawable.ic_reading, "Lista de leitura") { showReadingList() }
+        row(R.drawable.ic_note, "Notas") { showNotes() }
+        row(R.drawable.ic_download, "Downloads") {
+            try { startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }
+            catch (_: Exception) { toast("Downloads do sistema indisponível.") } }
+        row(R.drawable.ic_extensions, "Extensões") { showExtensions() }
+        row(R.drawable.ic_globe, "Definir como navegador padrão") { requestDefaultBrowser() }
+        row(R.drawable.ic_settings, "Configurações") { showSettings() }
+        row(R.drawable.ic_shield, "Sobre o Orion Navegador") { showAbout() }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Orion Navegador — ${profile.name}")
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setNegativeButton("Fechar", null).create()
+        dialog.show()
     }
     private fun submenu(title: String, items: Array<String>, onPick: (Int) -> Unit) {
         AlertDialog.Builder(this).setTitle(title).setItems(items) { _, i -> onPick(i) }.show()
@@ -609,28 +1137,84 @@ class MainActivity : Activity() {
             }
         }.show()
     }
-    // WebView não roda extensões do Chrome: busca na loja abre, instalação não é prometida.
+    /** Painel de extensões Orion. WebView não instala extensões do Chrome:
+     *  pesquisar/abrir a loja funciona, instalação não é prometida. */
     private fun showExtensions() {
-        val input = EditText(this).apply { hint = "Pesquisar na Chrome Web Store" }
-        AlertDialog.Builder(this).setTitle("Extensões")
-            .setMessage("O motor Android (WebView) não instala extensões do Chrome. " +
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(8))
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        lateinit var dialog: AlertDialog
+        layout.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_extensions)
+            setColorFilter(Color.parseColor("#FF8A00"))
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
+        })
+        layout.addView(TextView(this).apply {
+            text = "Extensões"; textSize = 20f; setTextColor(fgColor)
+            gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(6))
+            includeFontPadding = false
+        })
+        layout.addView(TextView(this).apply {
+            text = "O motor Android (WebView) não instala extensões do Chrome. " +
                 "Você pode pesquisar na loja e abrir a página da extensão; " +
-                "para usar extensões, o Orion de computador é o caminho.")
-            .setView(input)
-            .setPositiveButton("Pesquisar na loja") { _, _ ->
-                val q = java.net.URLEncoder.encode(input.text.toString().trim(), "UTF-8")
-                openInNewTab("https://chromewebstore.google.com/search/$q")
-            }
-            .setNeutralButton("Abrir loja") { _, _ ->
-                openInNewTab("https://chromewebstore.google.com/") }
-            .setNegativeButton("Fechar", null).show()
+                "para usar extensões, o Orion de computador é o caminho."
+            textSize = 14f; setTextColor(muted); gravity = Gravity.CENTER
+            includeFontPadding = false
+        })
+        val input = EditText(this).apply {
+            hint = "Pesquisar na Chrome Web Store"; setSingleLine(); textSize = 15f
+            layoutParams = LinearLayout.LayoutParams(-1, dp(48)).apply {
+                setMargins(0, dp(14), 0, dp(8)) }
+        }
+        layout.addView(input)
+        layout.addView(btn("Abrir a Chrome Web Store") {
+            val q = input.text.toString().trim()
+            openInNewTab(if (q.isEmpty()) "https://chromewebstore.google.com/"
+                else "https://chromewebstore.google.com/search/" +
+                    java.net.URLEncoder.encode(q, "UTF-8"))
+            dialog.dismiss()
+        }.apply { layoutParams = LinearLayout.LayoutParams(-1, dp(52)) })
+        val pinRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, dp(56))
+        }
+        pinRow.addView(TextView(this).apply {
+            text = "Fixar na barra de endereço"; textSize = 15f; setTextColor(fgColor)
+            includeFontPadding = false
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        pinRow.addView(Switch(this).apply {
+            isChecked = store.settings.pinExtensions
+            contentDescription = "Fixar extensões na barra de endereço"
+            setOnCheckedChangeListener { _, checked ->
+                store.settings.pinExtensions = checked; save(); updateChrome() }
+        })
+        layout.addView(pinRow)
+        layout.addView(menuRow(R.drawable.ic_settings, "Gerenciar extensões") {
+            dialog.dismiss()
+            AlertDialog.Builder(this).setTitle("Gerenciar extensões")
+                .setMessage("Nenhuma extensão instalada: o WebView do Android não " +
+                    "suporta extensões do Chrome. No Orion de computador elas funcionam.")
+                .setPositiveButton("Entendi", null).show()
+        })
+        dialog = AlertDialog.Builder(this)
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setNegativeButton("Fechar", null).create()
+        dialog.show()
     }
     private fun showAbout() {
         AlertDialog.Builder(this).setTitle("Sobre o Orion Navegador")
             .setMessage("Orion Navegador ${versionName()} — perfis ilimitados e isolados, " +
                 "uma conta em cada aba, serviços Orion integrados.\n\n" +
                 "Criador: Daniel (Munhrar)\n" +
-                "Código aberto e livre, licença MIT.\n" +
+                "Código aberto e livre, licença MIT.\n\n" +
+                "Referências e créditos: layout e identidade originais da família " +
+                "Orion. Boas práticas de navegação móvel (abas no topo, menu, " +
+                "página inicial com atalhos) inspiradas em navegadores como o " +
+                "Vivaldi Android — inspiração apenas, sem cópia de código, " +
+                "ícones ou marca. Motor Chromium via Android System WebView; " +
+                "perfis isolados via androidx.webkit (ProfileStore).\n\n" +
                 "Android ${Build.VERSION.RELEASE} • Isolamento de perfis: " +
                 (if (multiProfile) "ativo (WebView multi-profile)"
                  else "indisponível neste aparelho") +
@@ -699,10 +1283,14 @@ class MainActivity : Activity() {
         layout.addView(head("Aparência"))
         layout.addView(cycle("Tema", listOf("dark" to "Escuro", "light" to "Claro",
             "system" to "Sistema"), { st.theme }, { st.theme = it; recreate() }))
+        layout.addView(toggle("Grade de atalhos na página inicial", { st.showShortcuts },
+            { st.showShortcuts = it; reloadHomeIfVisible() }))
         layout.addView(toggle("Favoritos na nova guia", { st.showFavorites },
-            { st.showFavorites = it }))
+            { st.showFavorites = it; reloadHomeIfVisible() }))
         layout.addView(toggle("Recentes na nova guia", { st.showRecents },
-            { st.showRecents = it }))
+            { st.showRecents = it; reloadHomeIfVisible() }))
+        layout.addView(toggle("Botão de extensões na barra de endereço", { st.pinExtensions },
+            { st.pinExtensions = it; updateChrome() }))
         layout.addView(head("Acessibilidade"))
         layout.addView(note("Zoom de texto das páginas: ${st.fontScale}% (alvos de toque de 44dp)."))
         val zoomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -720,7 +1308,10 @@ class MainActivity : Activity() {
         layout.addView(note("O WebView do Android não instala extensões do Chrome."))
         layout.addView(head("Sobre"))
         layout.addView(note("Orion Navegador ${versionName()} • Criador: Daniel (Munhrar) • " +
-            "Código aberto e livre (MIT)."))
+            "Código aberto e livre (MIT). Layout original Orion; boas práticas de " +
+            "navegação móvel inspiradas em navegadores como o Vivaldi Android, " +
+            "sem cópia de código, ícones ou marca. Motor Chromium (WebView) e " +
+            "androidx.webkit. Referências completas no README do GitHub."))
         layout.addView(btn("GitHub do criador") { openInNewTab("https://github.com/Munhrar") })
         layout.addView(btn("Repositório e licença") {
             openInNewTab("https://github.com/Munhrar/orion-navegador") })
@@ -746,8 +1337,8 @@ class MainActivity : Activity() {
         } catch (e: Exception) { toast("Não foi possível baixar: ${e.message}") }
     }
     private fun versionName(): String = try {
-        packageManager.getPackageInfo(packageName, 0).versionName ?: "0.3.11"
-    } catch (_: Exception) { "0.3.11" }
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "0.3.12"
+    } catch (_: Exception) { "0.3.12" }
     private fun checkUpdate() {
         toast("Verificando atualização…")
         thread {

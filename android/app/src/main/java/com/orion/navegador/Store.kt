@@ -9,7 +9,11 @@ data class Profile(val id: String, var name: String, var color: Int)
 // Cada aba pertence a UM perfil: abas de perfis diferentes lado a lado,
 // cada uma no ProfileStore (login isolado) do seu perfil.
 data class TabState(val id: String, var profileId: String, var url: String, var title: String = "",
-                    var groupId: String? = null, var favicon: String? = null, var icon: String? = null)
+                    var groupId: String? = null, var favicon: String? = null, var icon: String? = null,
+                    var isPrivate: Boolean = false) // privada: sessão efêmera, não persiste nem entra no histórico
+data class ClosedTab(val profileId: String, val title: String, val url: String,
+                     val at: Long = System.currentTimeMillis())
+data class Note(val text: String, val at: Long = System.currentTimeMillis())
 /** Candidato a avatar coletado do DOM da página do Muse (só metadados). */
 data class AvatarCandidate(val src: String, val alt: String = "", val className: String = "",
                            val width: Int = 0, val height: Int = 0, val naturalWidth: Int = 0,
@@ -27,6 +31,8 @@ data class Settings(
     var clearHistoryOnExit: Boolean = false,
     var showFavorites: Boolean = true,
     var showRecents: Boolean = true,
+    var showShortcuts: Boolean = true,     // grade de atalhos na página inicial
+    var pinExtensions: Boolean = true,     // botão de extensões fixo na barra de endereço
     var startupNewTab: Boolean = false     // abrir em nova guia (sessão preservada)
 )
 
@@ -37,10 +43,21 @@ class Store {
     val groups = mutableListOf<TabGroup>()
     val favorites = mutableMapOf<String, MutableList<Link>>()
     val history = mutableMapOf<String, MutableList<Link>>()
+    val shortcuts = mutableMapOf<String, MutableList<Link>>()   // grade da página inicial, por perfil
+    val readingList = mutableMapOf<String, MutableList<Link>>() // lista de leitura, por perfil
+    val notes = mutableMapOf<String, MutableList<Note>>()       // notas, por perfil
+    val closedTabs = mutableListOf<ClosedTab>()                  // abas recentes (fechadas), sem privadas
     var activeProfileId: String = ""
     var activeTabId: String = ""
     var settings = Settings()
 
+    /** Cor sem canal alfa (0x7C3AED) vira opaca; sem isso o fundo fica transparente. */
+    fun opaque(color: Int): Int =
+        if (color in 0..0xFFFFFF) color or -16777216 else color
+    fun defaultShortcuts(): MutableList<Link> = mutableListOf(
+        Link("Muse", "https://muse.ai"), Link("Google", "https://www.google.com"),
+        Link("YouTube", "https://www.youtube.com"), Link("GitHub", "https://github.com"),
+        Link("WhatsApp", "https://web.whatsapp.com"), Link("Wikipedia", "https://pt.wikipedia.org"))
     private fun cleanProfileName(name: String): String =
         name.trim().replace(Regex("\\s+"), " ").take(40).trim().ifBlank { "Perfil" }
     private fun profileNameKey(name: String): String = cleanProfileName(name).lowercase()
@@ -89,8 +106,9 @@ class Store {
     }
     fun createProfile(name: String, color: Int): Profile {
         val desired = name.ifBlank { "Perfil ${profiles.size + 1}" }
-        val p = Profile(UUID.randomUUID().toString(), uniqueProfileName(desired), color)
+        val p = Profile(UUID.randomUUID().toString(), uniqueProfileName(desired), opaque(color))
         profiles.add(p); favorites[p.id] = mutableListOf(); history[p.id] = mutableListOf()
+        shortcuts[p.id] = defaultShortcuts(); readingList[p.id] = mutableListOf(); notes[p.id] = mutableListOf()
         return p
     }
     fun renameProfile(id: String, name: String): Profile? {
@@ -100,7 +118,8 @@ class Store {
     }
     fun deleteProfile(id: String) {
         profiles.removeAll { it.id == id }; tabs.removeAll { it.profileId == id }; groups.removeAll { it.profileId == id }
-        favorites.remove(id); history.remove(id)
+        favorites.remove(id); history.remove(id); shortcuts.remove(id); readingList.remove(id); notes.remove(id)
+        closedTabs.removeAll { it.profileId == id }
         if (activeProfileId == id) activeProfileId = tabs.firstOrNull()?.profileId ?: profiles.firstOrNull()?.id ?: ""
         if (tabs.none { it.id == activeTabId }) activeTabId = tabs.firstOrNull()?.id ?: ""
     }
@@ -109,6 +128,7 @@ class Store {
      *  como no desktop). Clicar no perfil reabre com aba nova. */
     fun closeProfileTabs(id: String): List<TabState> {
         val removed = tabs.filter { it.profileId == id }
+        removed.forEach { recordClosed(it) }
         val gids = removed.mapNotNull { it.groupId }.toSet()
         tabs.removeAll { it.profileId == id }
         groups.removeAll { it.id in gids && tabs.none { t -> t.groupId == it.id } }
@@ -135,19 +155,59 @@ class Store {
     /** Ícone exibido na aba: avatar (Muse) primeiro, senão favicon. */
     fun tabIcon(t: TabState): String? = sanitizeIconUrl(t.icon) ?: sanitizeIconUrl(t.favicon)
     fun tabsOf(profileId: String) = tabs.filter { it.profileId == profileId }
-    fun newTab(profileId: String, url: String = HOME): TabState {
-        val t = TabState(UUID.randomUUID().toString(), profileId, url); tabs.add(t); activeTabId = t.id; return t
+    fun newTab(profileId: String, url: String = HOME, isPrivate: Boolean = false): TabState {
+        val t = TabState(UUID.randomUUID().toString(), profileId, url, isPrivate = isPrivate)
+        tabs.add(t); activeTabId = t.id; return t
+    }
+    /** Registra aba fechada em "Abas recentes" (privada e nova guia nunca entram). */
+    fun recordClosed(t: TabState) {
+        if (t.isPrivate || !t.url.startsWith("http")) return
+        closedTabs.removeAll { it.profileId == t.profileId && it.url == t.url }
+        closedTabs.add(0, ClosedTab(t.profileId, t.title.ifBlank { t.url }, t.url))
+        while (closedTabs.size > 25) closedTabs.removeAt(closedTabs.lastIndex)
     }
     fun closeTab(id: String) {
-        val gid = tabs.firstOrNull { it.id == id }?.groupId
+        val closing = tabs.firstOrNull { it.id == id } ?: return
+        recordClosed(closing)
+        val gid = closing.groupId
         tabs.removeAll { it.id == id }
         if (gid != null && tabs.none { it.groupId == gid }) groups.removeAll { it.id == gid }
+    }
+    /** Fecha a aba garantindo que sempre sobra uma: última aba abre nova guia
+     *  no mesmo perfil. Fechar aba NUNCA fecha o aplicativo (erro da 0.3.11). */
+    fun closeTabEnsuringTab(id: String): TabState {
+        val profileId = tab(id)?.profileId ?: activeProfileId
+        closeTab(id)
+        if (tabs.isEmpty()) {
+            val p = profiles.firstOrNull { it.id == profileId } ?: profiles.firstOrNull()
+                ?: createProfile("Principal", 0x7C3AED)
+            activeProfileId = p.id
+            return newTab(p.id)
+        }
+        if (tabs.none { it.id == activeTabId }) activeTabId = tabs.last().id
+        activeProfileId = tab(activeTabId)?.profileId ?: activeProfileId
+        return tab(activeTabId)!!
+    }
+    /** Fecha as abas do perfil (sem excluir) garantindo aba restante: se não
+     *  sobrar nenhuma, abre nova guia em outro perfil (ou no mesmo, se for o
+     *  único). Nunca fecha o aplicativo. */
+    fun closeProfileTabsEnsuringTab(id: String): Pair<List<TabState>, TabState> {
+        val removed = closeProfileTabs(id)
+        if (tabs.isEmpty()) {
+            val p = profiles.firstOrNull { it.id != id } ?: profiles.firstOrNull()
+                ?: createProfile("Principal", 0x7C3AED)
+            activeProfileId = p.id
+            return removed to newTab(p.id)
+        }
+        if (tabs.none { it.id == activeTabId }) activeTabId = tabs.last().id
+        activeProfileId = tab(activeTabId)?.profileId ?: activeProfileId
+        return removed to tab(activeTabId)!!
     }
     // --- Grupos de abas (por perfil, persistidos) ---
     fun groupsOf(profileId: String) = groups.filter { it.profileId == profileId }
     fun group(id: String?) = groups.firstOrNull { it.id == id }
     fun createGroup(profileId: String, name: String, color: Int, tabId: String? = null): TabGroup {
-        val g = TabGroup(UUID.randomUUID().toString(), profileId, name.ifBlank { "Grupo" }.take(40), color)
+        val g = TabGroup(UUID.randomUUID().toString(), profileId, name.ifBlank { "Grupo" }.take(40), opaque(color))
         groups.add(g)
         val t = tabs.firstOrNull { it.id == tabId && it.profileId == profileId }
             ?: tabs.firstOrNull { it.id == activeTabId && it.profileId == profileId }
@@ -156,7 +216,7 @@ class Store {
         return g
     }
     fun renameGroup(id: String, name: String, color: Int? = null) {
-        group(id)?.let { if (name.isNotBlank()) it.name = name.take(40); if (color != null) it.color = color }
+        group(id)?.let { if (name.isNotBlank()) it.name = name.take(40); if (color != null) it.color = opaque(color) }
     }
     fun setGroupCollapsed(id: String, collapsed: Boolean? = null): Boolean {
         val g = group(id) ?: return false
@@ -181,6 +241,7 @@ class Store {
     /** Fecha o grupo inteiro; devolve as abas fechadas. */
     fun closeGroup(id: String): List<TabState> {
         val removed = tabs.filter { it.groupId == id }
+        removed.forEach { recordClosed(it) }
         tabs.removeAll { it.groupId == id }; groups.removeAll { it.id == id }
         return removed
     }
@@ -198,16 +259,44 @@ class Store {
         list.removeAll { it.url == url }; list.add(0, Link(title.ifBlank { url }, url))
         while (list.size > 500) list.removeAt(list.lastIndex)
     }
+    fun addShortcut(profileId: String, title: String, url: String): Boolean {
+        val clean = normalizeUrl(url)
+        if (!clean.startsWith("http")) return false
+        val list = shortcuts.getOrPut(profileId) { defaultShortcuts() }
+        if (list.none { it.url == clean }) list.add(Link(title.ifBlank { clean }, clean))
+        return true
+    }
+    fun removeShortcut(profileId: String, url: String) { shortcuts[profileId]?.removeAll { it.url == url } }
+    fun addToReadingList(profileId: String, title: String, url: String) {
+        if (!url.startsWith("http")) return
+        val list = readingList.getOrPut(profileId) { mutableListOf() }
+        if (list.none { it.url == url }) list.add(0, Link(title.ifBlank { url }, url))
+    }
+    fun removeFromReadingList(profileId: String, url: String) {
+        readingList[profileId]?.removeAll { it.url == url }
+    }
+    fun addNote(profileId: String, text: String) {
+        val clean = text.trim(); if (clean.isEmpty()) return
+        notes.getOrPut(profileId) { mutableListOf() }.add(0, Note(clean.take(4000)))
+    }
+    fun deleteNote(profileId: String, at: Long) { notes[profileId]?.removeAll { it.at == at } }
     fun toJson(): String {
         val o = JSONObject()
         o.put("profiles", JSONArray().apply { profiles.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color)) } })
-        o.put("tabs", JSONArray().apply { tabs.forEach { put(JSONObject().put("id", it.id).put("p", it.profileId).put("url", it.url).put("title", it.title).put("g", it.groupId ?: "").put("fav", it.favicon ?: "").put("icon", it.icon ?: "")) } })
+        // aba privada não persiste: nem id, nem url, nem título vão para o disco
+        o.put("tabs", JSONArray().apply { tabs.filter { !it.isPrivate }.forEach { put(JSONObject().put("id", it.id).put("p", it.profileId).put("url", it.url).put("title", it.title).put("g", it.groupId ?: "").put("fav", it.favicon ?: "").put("icon", it.icon ?: "")) } })
+        o.put("closed", JSONArray().apply { closedTabs.forEach { put(JSONObject().put("p", it.profileId).put("t", it.title).put("u", it.url).put("at", it.at)) } })
         o.put("groups", JSONArray().apply { groups.forEach { put(JSONObject().put("id", it.id).put("p", it.profileId).put("name", it.name).put("color", it.color).put("collapsed", it.collapsed)) } })
-        o.put("activeProfile", activeProfileId); o.put("activeTab", activeTabId)
+        o.put("activeProfile", activeProfileId)
+        o.put("activeTab", if (tab(activeTabId)?.isPrivate == true)
+            tabs.firstOrNull { !it.isPrivate }?.id ?: "" else activeTabId)
         fun links(m: Map<String, List<Link>>) = JSONObject().apply {
             m.forEach { (k, v) -> put(k, JSONArray().apply { v.forEach { put(JSONObject().put("t", it.title).put("u", it.url).put("at", it.at)) } }) }
         }
         o.put("favorites", links(favorites)); o.put("history", links(history))
+        o.put("shortcuts", links(shortcuts)); o.put("reading", links(readingList))
+        o.put("notes", JSONObject().apply { notes.forEach { (k, v) ->
+            put(k, JSONArray().apply { v.forEach { put(JSONObject().put("t", it.text).put("at", it.at)) } }) } })
         o.put("settings", JSONObject()
             .put("theme", settings.theme).put("fontScale", settings.fontScale)
             .put("searchEngine", settings.searchEngine)
@@ -217,6 +306,8 @@ class Store {
             .put("clearHistoryOnExit", settings.clearHistoryOnExit)
             .put("showFavorites", settings.showFavorites)
             .put("showRecents", settings.showRecents)
+            .put("showShortcuts", settings.showShortcuts)
+            .put("pinExtensions", settings.pinExtensions)
             .put("startupNewTab", settings.startupNewTab))
         return o.toString()
     }
@@ -228,7 +319,7 @@ class Store {
                 val o = JSONObject(s ?: return st)
                 val ps = o.optJSONArray("profiles") ?: JSONArray()
                 for (i in 0 until ps.length()) { val p = ps.getJSONObject(i)
-                    st.profiles.add(Profile(p.getString("id"), p.optString("name", "Perfil"), p.optInt("color", 0x7C3AED))) }
+                    st.profiles.add(Profile(p.getString("id"), p.optString("name", "Perfil"), st.opaque(p.optInt("color", 0x7C3AED)))) }
                 st.dedupeProfileNames() // duplicado antigo renomeia já na abertura
                 val ts = o.optJSONArray("tabs") ?: JSONArray()
                 for (i in 0 until ts.length()) { val t = ts.getJSONObject(i)
@@ -238,7 +329,7 @@ class Store {
                 val gs = o.optJSONArray("groups") ?: JSONArray()
                 for (i in 0 until gs.length()) { val g = gs.getJSONObject(i)
                     st.groups.add(TabGroup(g.getString("id"), g.getString("p"), g.optString("name", "Grupo"),
-                        g.optInt("color", 0xFF8A00), g.optBoolean("collapsed", false))) }
+                        st.opaque(g.optInt("color", 0xFF8A00)), g.optBoolean("collapsed", false))) }
                 // saneamento: aba de perfil inexistente some; grupo fantasma/vazio
                 // some; aba em grupo de outro perfil desagrupa
                 val pids = st.profiles.map { it.id }.toSet()
@@ -257,6 +348,22 @@ class Store {
                         into[k] = list }
                 }
                 links("favorites", st.favorites); links("history", st.history)
+                links("shortcuts", st.shortcuts); links("reading", st.readingList)
+                st.profiles.forEach { p ->
+                    if (st.shortcuts[p.id] == null) st.shortcuts[p.id] = st.defaultShortcuts()
+                    if (st.readingList[p.id] == null) st.readingList[p.id] = mutableListOf()
+                    if (st.notes[p.id] == null) st.notes[p.id] = mutableListOf()
+                }
+                val closedArr = o.optJSONArray("closed") ?: JSONArray()
+                for (i in 0 until closedArr.length()) { val c = closedArr.getJSONObject(i)
+                    if (c.optString("p") in pids) st.closedTabs.add(ClosedTab(
+                        c.optString("p"), c.optString("t"), c.optString("u"), c.optLong("at"))) }
+                val notesObj = o.optJSONObject("notes")
+                notesObj?.keys()?.forEach { k -> val arr = notesObj.optJSONArray(k) ?: JSONArray()
+                    val list = mutableListOf<Note>()
+                    for (i in 0 until arr.length()) { val n = arr.getJSONObject(i)
+                        list.add(Note(n.optString("t"), n.optLong("at"))) }
+                    st.notes[k] = list }
                 st.activeProfileId = o.optString("activeProfile"); st.activeTabId = o.optString("activeTab")
                 o.optJSONObject("settings")?.let { c ->
                     val d = Settings()
@@ -271,6 +378,8 @@ class Store {
                         clearHistoryOnExit = c.optBoolean("clearHistoryOnExit", d.clearHistoryOnExit),
                         showFavorites = c.optBoolean("showFavorites", d.showFavorites),
                         showRecents = c.optBoolean("showRecents", d.showRecents),
+                        showShortcuts = c.optBoolean("showShortcuts", d.showShortcuts),
+                        pinExtensions = c.optBoolean("pinExtensions", d.pinExtensions),
                         startupNewTab = c.optBoolean("startupNewTab", d.startupNewTab))
                 }
             } catch (_: Exception) { /* estado corrompido: começa limpo, sem quebrar */ }
