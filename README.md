@@ -23,7 +23,7 @@ npm start
 - **Downloads** com lista, progresso, cancelar, abrir arquivo/pasta (gaveta ⬇), salvos na pasta Downloads sem sobrescrever.
 - **Buscar na página** (Ctrl+F), **zoom** por aba (botões, Ctrl+/−/0), imprimir, tela cheia, salvar página.
 - **Bloqueio básico de rastreadores** por lista de domínios embutida, ligado por padrão e desligável por perfil (⚙ ou menu do perfil).
-- **Extensões por perfil** (gaveta 🧩): instalar pela Chrome Web Store colando URL/ID ou por arquivo `.crx`/`.zip`, listar e remover. Aviso honesto: o motor suporta parte das extensões do Chrome; as que dependem de APIs exclusivas do Chrome podem não funcionar.
+- **Extensões por perfil** (gaveta 🧩): botão **Abrir a Chrome Web Store** (abre a loja numa aba do perfil), **Instalar esta extensão** direto da página dela na loja, colando URL/ID ou por arquivo `.crx`/`.zip`, listar e remover. Aviso honesto: o motor suporta parte das extensões do Chrome; as que dependem de APIs exclusivas do Chrome podem não funcionar.
 - **Painéis Orion** na barra lateral, sob demanda e em view isolada:
   - **Merlin Driver** — abre o painel web local (`127.0.0.1:8973`, app do Merlin precisa estar aberto e pede o token dele).
   - **Orion PDF Edit** e **Criador de Currículos** — espaço reservado (sem código neste workspace).
@@ -67,6 +67,9 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 
 - Atualização silenciosa reabre o Orion ao terminar (launcher com log em `updates/atualizacao.log` e novas tentativas).
 - Instalador Windows cria atalho no desktop e no menu Iniciar; atualização silenciosa mantém/recria os atalhos.
+- Barra lateral corrigida: painéis e gavetas (favoritos, histórico, downloads,
+  extensões, configurações) abrem ao lado da página sem esconder a barra
+  superior; a nova aba fica sempre centralizada na área visível da página.
 
 ## Novidades da v0.3.0
 
