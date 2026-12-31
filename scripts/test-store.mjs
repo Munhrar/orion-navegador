@@ -440,7 +440,7 @@ check('UA Chrome atual: sem Electron/Orion, versão do motor, por plataforma', (
   assert.ok(main.includes('app.userAgentFallback = CHROME_UA'), 'fallback global');
   assert.ok(main.includes('applyChromeIdentity(ses)'), 'UA na sessão do perfil');
   assert.ok(main.includes('wc.setUserAgent(CHROME_UA)'), 'UA na aba antes da carga');
-  assert.ok(main.includes('alignClientHints(ses)'), 'client hints alinhados');
+  assert.ok(main.includes('alignClientHints(ses, profile)'), 'client hints alinhados (+ privacidade do perfil)');
 });
 
 check('layout: sem painel/gaveta a página encosta na direita (sem faixa escura)', () => {
@@ -593,7 +593,7 @@ check('extensões num lugar só: sem botão Loja, gaveta com todas as opções',
   assert.ok(!css.includes('#store-btn'), 'sem CSS do botão Loja');
   assert.ok(!html.includes('data-drawer='), 'gavetas só pelo menu …, sem duplicar na lateral');
   // Gaveta reúne todas as opções
-  for (const label of ['🛒 Abrir a Chrome Web Store', 'Instalar esta extensão',
+  for (const label of ['Abrir a Chrome Web Store', 'Pesquisar extensão na Chrome Web Store', 'Instalar esta extensão',
     'URL ou ID da extensão na Chrome Web Store', 'Arquivo .crx/.zip', 'Remover',
     'Tudo de extensões fica aqui'])
     assert.ok(app.includes(label), 'gaveta: ' + label);
@@ -1125,4 +1125,103 @@ check('0.3.10: clique real no ×, última aba/perfil, atalho garantido, Configur
     'ponte leva qual view fechar');
   assert.ok(main.includes('if (!kind || modalKind === kind) closeModalView();'),
     'main só fecha a view pedida');
+});
+
+check('0.3.11: privacidade, aparência, sistema, extensões, ícones e MIT', () => {
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  const preload = fs.readFileSync(new URL('../src/main/preload.js', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
+  const license = fs.readFileSync(new URL('../LICENSE', import.meta.url), 'utf8');
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const { isThirdPartyRequest, secureDnsConfig, webStoreSearchUrl, searchUrl } =
+    createRequire(import.meta.url)('../src/main/lib.js');
+  // Configurações validadas e persistentes; valor inválido volta ao padrão.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-0311-'));
+  const file = path.join(dir, 'estado.json');
+  const st = new Store(file);
+  assert.equal(st.state.settings.theme, 'dark');
+  assert.equal(st.state.settings.sleepMinutes, 10);
+  st.setSettings({ theme: 'light', density: 'compact', fontScale: 110,
+    showSidebar: false, searchEngine: 'google', secureDnsMode: 'secure',
+    secureDnsProvider: 'quad9', sleepMinutes: 30, preloadNeighbors: true,
+    hardwareAcceleration: false, newTabRecents: false });
+  const back = new Store(file);
+  assert.equal(back.state.settings.theme, 'light');
+  assert.equal(back.state.settings.secureDnsProvider, 'quad9');
+  assert.equal(back.state.settings.sleepMinutes, 30);
+  assert.equal(back.state.settings.showSidebar, false);
+  back.setSettings({ theme: 'neon', sleepMinutes: 7, fontScale: 999, searchEngine: 'x' });
+  assert.equal(back.state.settings.theme, 'dark', 'tema inválido volta ao padrão');
+  assert.equal(back.state.settings.sleepMinutes, 10);
+  assert.equal(back.state.settings.fontScale, 100);
+  assert.equal(back.state.settings.searchEngine, 'duckduckgo');
+  // Privacidade por perfil persiste e não vaza para o outro perfil.
+  const p1 = back.state.profiles[0];
+  const p2 = back.addProfile('Outro');
+  back.setPrivacy(p1.id, { blockThirdPartyCookies: true, doNotTrack: true,
+    clearOnProfileClose: true, permissions: { media: 'deny', geolocation: 'talvez' } });
+  const back2 = new Store(file);
+  assert.equal(back2.profile(p1.id).privacy.blockThirdPartyCookies, true);
+  assert.equal(back2.profile(p1.id).privacy.permissions.media, 'deny');
+  assert.equal(back2.profile(p1.id).privacy.permissions.geolocation, 'ask', 'permissão inválida vira Perguntar');
+  assert.equal(back2.profile(p2.id).privacy.blockThirdPartyCookies, false, 'privacidade é por perfil');
+  fs.rmSync(dir, { recursive: true, force: true });
+  // Cookies de terceiros: outro domínio sim, subdomínio do mesmo site não.
+  assert.equal(isThirdPartyRequest('https://loja.com.br/pagina', 'https://ads.doubleclick.net/x'), true);
+  assert.equal(isThirdPartyRequest('https://www.loja.com.br/', 'https://cdn.loja.com.br/a.js'), false);
+  assert.equal(isThirdPartyRequest('', 'https://ads.doubleclick.net/x'), false, 'sem referrer não bloqueia login');
+  assert.deepEqual(secureDnsConfig('secure', 'cloudflare'),
+    { secureDnsMode: 'secure', secureDnsServers: ['https://cloudflare-dns.com/dns-query'] });
+  assert.deepEqual(secureDnsConfig('off', 'google'), { secureDnsMode: 'off', secureDnsServers: [] });
+  assert.equal(webStoreSearchUrl('bloqueador de anúncios'),
+    'https://chromewebstore.google.com/search/bloqueador%20de%20an%C3%BAncios');
+  assert.equal(webStoreSearchUrl(''), 'https://chromewebstore.google.com/');
+  assert.ok(normalizeUrl('orion navegador', 'google').startsWith('https://www.google.com/search?q='));
+  assert.ok(searchUrl('brave', 'x y').startsWith('https://search.brave.com/search?q=x%20y'));
+  // Main aplica de verdade: DNT, cookie de terceiro fora/dentro, permissão
+  // negada, limpar dados, DoH, hardware, dormir configurável e pré-carga.
+  for (const trecho of ["headers.DNT = '1'", 'blockThirdPartyCookies',
+      "key.toLowerCase() === 'set-cookie'", "permissions[permission] === 'deny'",
+      "on('privacy:clear'", "on('settings:update'", "on('profile:privacy'",
+      'app.configureHostResolver(secureDnsConfig(', 'app.disableHardwareAcceleration()',
+      "on('system:sleep-now'", 'preloadNeighbors', "state: 'checking'", 'checkedAt',
+      "on('ext:search-store'", 'webStoreSearchUrl(str(query, 200))',
+      "on('app:open-link'", 'clearOnProfileClose'])
+    assert.ok(main.includes(trecho), 'main: ' + trecho);
+  for (const trecho of ['updateSettings:', 'setPrivacy:', 'clearPrivacy:',
+      'sleepNow:', 'searchExtensionStore:', 'openLink:', 'setAutoUpdate:'])
+    assert.ok(preload.includes(trecho), 'preload: ' + trecho);
+  // Configurações sem emoji, ícones SVG por seção (Acessibilidade = órbita).
+  const sections = app.slice(app.indexOf('const SETTINGS_SECTIONS'),
+    app.indexOf('];', app.indexOf('const SETTINGS_SECTIONS')));
+  assert.ok(!/[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u.test(sections), 'seções sem emoji');
+  for (const id of ['perfis', 'privacidade', 'aparencia', 'padrao', 'inicio',
+      'downloads', 'acessibilidade', 'sistema', 'extensoes', 'sobre'])
+    assert.ok(app.includes(id + ': svgIcon('), 'ícone SVG: ' + id);
+  assert.ok(app.includes('pessoa em órbita Orion'), 'acessibilidade no contexto do navegador');
+  for (const trecho of ['Bloquear cookies de terceiros', 'Não rastrear',
+      'Limpar cookies, cache e histórico ao fechar este perfil',
+      'Permissões de sites', 'DNS seguro (DoH)', 'Seguir o sistema',
+      'Densidade', 'Tamanho da fonte da interface', 'Mostrar a barra lateral',
+      'Dormir abas inativas depois de', 'Dormir abas inativas agora',
+      'Pré-carregar as abas vizinhas', 'Aceleração de hardware',
+      'Pesquisar extensão na Chrome Web Store', 'Pesquisar na loja',
+      'Extensões instaladas neste perfil', 'Criado por Daniel (Munhrar)',
+      'Código aberto e livre, sob a licença MIT', 'GitHub do criador'])
+    assert.ok(app.includes(trecho), 'configurações: ' + trecho);
+  assert.ok(css.includes('body.theme-light') && css.includes('body.density-compact')
+    && css.includes('body.no-sidebar') && css.includes('--font-scale'), 'aparência no CSS');
+  // Barra lateral: marca real do Merlin + PDF/Currículos fiéis, com tooltip.
+  assert.ok(app.includes('merlin-driver-icon.svg'), 'Merlin usa a marca real do projeto');
+  assert.ok(app.includes('M312 692 V362 L512 578 L712 362 V692'), 'M real do Merlin');
+  assert.ok(app.includes('>PDF</text>'), 'PDF Edit identificado');
+  assert.ok(app.includes('Criador de Currículos: folha com foto'), 'Currículos identificado');
+  assert.ok(app.includes("b.title = p.name"), 'tooltip com o nome do serviço');
+  // Licença MIT de verdade, criador e versão.
+  assert.ok(license.startsWith('MIT License'));
+  assert.ok(license.includes('Copyright (c) 2026 Daniel (Munhrar)'));
+  assert.equal(pkg.license, 'MIT');
+  assert.equal(pkg.version, '0.3.11');
+  assert.ok(pkg.build.files.includes('LICENSE'), 'licença vai no pacote');
 });
