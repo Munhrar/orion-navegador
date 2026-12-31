@@ -477,4 +477,22 @@ check('modal de perfil: view no topo, claro, cancelar/concluir restaura', () => 
   assert.ok(main.includes("openModalView('profile', {})"), 'smoke abre o modal de perfil');
   assert.ok(main.includes("modal=' + (modalOk ? 'ok'"), 'smoke confere o modal');
 });
-console.log(`\nTotal com UA/layout/modal: ${n} testes passaram`);
+check('cabeçalho: perfis, abas em largura toda e endereço em linhas separadas', () => {
+  const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
+  const iProf = html.indexOf('id="profiles-row"'), iTabs = html.indexOf('id="tabs-row"'),
+    iNav = html.indexOf('id="nav-row"'), iAddr = html.indexOf('id="address"');
+  assert.ok(iProf > -1 && iProf < iTabs && iTabs < iNav && iNav < iAddr,
+    'ordem: perfis, abas, navegação/endereço');
+  const tabsRow = html.slice(iTabs, iNav);
+  assert.ok(tabsRow.includes('id="tabs"') && tabsRow.includes('id="add-tab"')
+    && tabsRow.indexOf('id="tabs"') < tabsRow.indexOf('id="add-tab"'),
+    'botão + no fim da linha de abas');
+  assert.ok(!html.slice(iNav).includes('id="tabs"'), 'abas fora da linha do endereço');
+  assert.ok(/#tabs \{[^}]*overflow: hidden/.test(css), 'sem scrollbar nas abas');
+  assert.ok(/#tabs \{[^}]*flex: 1 1 auto/.test(css), 'abas ocupam a largura toda');
+  assert.ok(/\.tab \{[^}]*min-width: 72px/.test(css), 'aba encolhe até mínimo legível');
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  assert.ok(main.includes("cabecalho=' + (headOk"), 'smoke confere o cabeçalho');
+});
+console.log(`\nTotal com UA/layout/modal/cabeçalho: ${n} testes passaram`);
