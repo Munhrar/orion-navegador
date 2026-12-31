@@ -61,8 +61,13 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 - Bloqueio de rastreadores é básico (lista embutida de domínios), não substitui um bloqueador completo tipo uBlock.
 - Atualização silenciosa só funciona de verdade quando o repositório GitHub existir com releases e instaladores nomeados por plataforma; `.deb` exige instalação assistida.
 - Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
-- Sem Android (Fase 3), sem gerenciador de senhas (Fase 2), sem sincronização (Fase 3, pelo meio do próprio usuário).
+- Android em `android/` (adiantado a pedido do Daniel): perfis ilimitados, minSdk 21, matriz de compatibilidade em `android/README.md`; APK pelo workflow Build Android. Sem gerenciador de senhas (Fase 2) e sem sincronização (pelo meio do próprio usuário) ainda.
 - Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
+## Novidades da v0.2.1
+
+- Abas agrupáveis com nome e cor por perfil, recolher/expandir e abas verticais opcionais.
+- Orion Navegador Android com perfis ilimitados, compatível com Android 5.0 em diante.
+
 ## Novidades da v0.2.0
 
 - **Perfis ilimitados e isolados**, cada um com login, cookies, histórico, favoritos e extensões próprios.
@@ -79,3 +84,14 @@ Actions > **Lançar versão (Windows + Linux)** > Run workflow. Os testes rodam 
 ## Licença e créditos
 
 Projeto de Daniel (Munhrar), uso pessoal, sem licença de redistribuição — ver [LICENSE](LICENSE). Motor Chromium via castLabs Electron for Content Security, Widevine do Google, Electron/electron-builder (MIT). Conceitos inspirados em navegadores públicos, sem código, design ou marca copiados.
+
+
+## Abas agrupáveis (desktop e Android)
+
+Grupos de abas com nome e cor, por perfil e persistidos: criar pelo botão
+"▦ Grupo", pelo menu ou pelo botão direito/toque longo numa aba; arrastar a
+aba para um grupo (desktop); recolher/expandir pelo cabeçalho do grupo
+(contagem de abas); renomear/trocar cor, desagrupar mantendo as abas ou
+fechar o grupo inteiro pelo menu do grupo. A aba ativa nunca fica escondida
+num grupo recolhido. No desktop, **abas verticais opcionais** (menu Exibir,
+menu ☰ ou Configurações) mostram abas e grupos num trilho lateral.
