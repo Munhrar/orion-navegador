@@ -6,7 +6,8 @@ const fs = require('fs');
 const http = require('http');
 const { Store, normalizeUrl } = require('./store');
 const { isTrackerUrl, parseExtensionId, detectStoreExtension, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard,
-  isMuseUrl, chooseAvatarCandidate, AVATAR_PROBE_SCRIPT, computeLayout } = require('./lib');
+  isMuseUrl, chooseAvatarCandidate, AVATAR_PROBE_SCRIPT, computeLayout,
+  chromeUserAgent, chromeClientHints, chromeMajor } = require('./lib');
 const { PANELS } = require('./panels');
 const { checkForUpdate, downloadUpdate, decideAutoUpdate, launchInstaller, CHECK_INTERVAL_MS, POSTPONE_MS } = require('./updater');
 
@@ -16,8 +17,9 @@ const PANEL_W = 420;
 const DORMANT_MS = 10 * 60 * 1000;
 let win = null, store = null;
 const windows = new Set();
-let chromeH = 104, contentLeft = SIDEBAR_W, openPanelId = null, openDrawerId = null, updateInfo = null, findResult = null;
+let chromeH = 104, contentLeft = SIDEBAR_W, openPanelId = null, openDrawerId = null, updateInfo = null, findResult = null, findOpen = false;
 let drawerView = null;  // gaveta (favoritos/histórico/...) em view própria, ao lado da página
+let modalView = null;   // modal (perfil/grupo) em view própria NO TOPO de tudo
 const views = new Map();       // tabId -> WebContentsView
 const panelViews = new Map();  // panelId -> WebContentsView (sob demanda)
 const configured = new Set();
@@ -26,10 +28,35 @@ const downloadItems = new Map();
 const partitionOf = id => 'persist:perfil-' + id;
 const newTabFile = () => path.join(__dirname, '..', 'renderer', 'newtab.html');
 
+// Apresentação Chrome atual (versão real do Chromium do motor), sem
+// Electron/Orion no UA — evita pop-up "Use o Chrome" e recusas de login,
+// sem tocar em cookies/dados das sessões. Vale para abas, painéis e como
+// fallback de qualquer webContents novo.
+const CHROME_UA = chromeUserAgent({ platform: process.platform, arch: process.arch,
+  chromeVersion: process.versions.chrome });
+const CHROME_HINTS = chromeClientHints(process.versions.chrome);
+try { app.userAgentFallback = CHROME_UA; } catch { /* sessão/aba abaixo cobrem */ }
+function applyChromeIdentity(ses) {
+  try { ses.setUserAgent(CHROME_UA); } catch { /* motor antigo: segue com o padrão */ }
+}
+function alignClientHints(ses) {
+  // Só substitui Sec-CH-UA* que o motor já enviaria, para não contradizer o UA.
+  ses.webRequest.onBeforeSendHeaders((details, cb) => {
+    const headers = { ...details.requestHeaders };
+    for (const key of Object.keys(headers)) {
+      const hint = CHROME_HINTS[key.toLowerCase()];
+      if (hint) headers[key] = hint;
+    }
+    cb({ requestHeaders: headers });
+  });
+}
+
 function configureSession(profile) {
+  const ses = session.fromPartition(partitionOf(profile.id));
+  applyChromeIdentity(ses); // antes de qualquer carga da sessão, toda vez
   if (configured.has(profile.id)) return;
   configured.add(profile.id);
-  const ses = session.fromPartition(partitionOf(profile.id));
+  alignClientHints(ses);
   ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
   ses.setPermissionCheckHandler(() => false);
   // Bloqueio básico de rastreadores (lista embutida), desligável por perfil.
@@ -114,6 +141,14 @@ function pushState() {
 
 function layout() {
   if (!win || win.isDestroyed()) return;
+  // Painel/gaveta marcados abertos mas sem view viva não reservam faixa:
+  // sem isto sobrava uma faixa escura (420px) à direita com a página
+  // sem ocupar a largura toda, mesmo com tudo fechado na tela.
+  if (openPanelId) {
+    const pv = panelViews.get(openPanelId);
+    if (!pv || pv.webContents.isDestroyed()) openPanelId = null;
+  }
+  if (openDrawerId && (!drawerView || drawerView.webContents.isDestroyed())) openDrawerId = null;
   const [w, h] = win.getContentSize();
   // Painel/gaveta abrem AO LADO da página, abaixo da barra superior:
   // chromeH não muda, a barra nunca some e a página recentraliza na
@@ -135,6 +170,23 @@ function layout() {
     view.setVisible(visible);
     if (visible && box.panel) { view.setBounds(box.panel); try { win.contentView.addChildView(view); } catch {} }
   }
+  // Modal por último = no topo da página/painel/gaveta. Sem isto o formulário
+  // (no renderer principal) ficava escondido atrás da view nativa da página
+  // e só o escurecimento aparecia nas bordas — tela apagada, sem diálogo.
+  if (modalView && !modalView.webContents.isDestroyed()) {
+    modalView.setVisible(true);
+    modalView.setBounds({ x: 0, y: 0, width: w, height: h });
+    try { win.contentView.addChildView(modalView); } catch {}
+  }
+}
+// Relayout no próximo tick: maximizar/restaurar/fechar painel pode disparar
+// o evento antes do tamanho final da janela valer — sem isto a página ficava
+// com os bounds antigos e sobrava faixa vazia na direita.
+let layoutQueued = false;
+function scheduleLayout() {
+  if (layoutQueued) return;
+  layoutQueued = true;
+  setImmediate(() => { layoutQueued = false; layout(); });
 }
 
 const DRAWERS = ['bookmarks', 'history', 'downloads', 'extensions', 'settings'];
@@ -155,7 +207,35 @@ function setDrawer(name) {
     drawerView.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'),
       { query: { drawer: openDrawerId } }).catch(() => {});
   }
-  layout(); pushState();
+  layout(); scheduleLayout(); pushState();
+}
+
+// Modal em WebContentsView própria, translúcida e no topo: o formulário
+// aparece claro sobre a página; cancelar/concluir remove a view e o layout
+// volta exatamente ao que era (página/painel/gaveta intactos).
+function closeModalView() {
+  if (!modalView) return;
+  const view = modalView; modalView = null;
+  for (const w of windows) { try { w.contentView.removeChildView(view); } catch {} }
+  try { view.webContents.close(); } catch { /* já fechada */ }
+  layout(); scheduleLayout(); pushState();
+  if (win && !win.isDestroyed()) win.webContents.focus();
+}
+function openModalView(kind, params) {
+  if (!win || win.isDestroyed()) return;
+  if (modalView && !modalView.webContents.isDestroyed()) { modalView.webContents.focus(); return; }
+  modalView = new WebContentsView({ webPreferences: {
+    preload: path.join(__dirname, 'preload.js'),
+    sandbox: true, contextIsolation: true, nodeIntegration: false,
+  }});
+  try { modalView.setBackgroundColor('#00000000'); } catch { /* fundo do CSS cobre */ }
+  win.contentView.addChildView(modalView);
+  modalView.webContents.once('did-finish-load', () => {
+    if (modalView && !modalView.webContents.isDestroyed()) modalView.webContents.focus();
+  });
+  modalView.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'),
+    { query: { modal: kind, ...(params || {}) } }).catch(() => closeModalView());
+  layout(); scheduleLayout();
 }
 
 function loadTabUrl(wc, profile, tab) {
@@ -198,7 +278,9 @@ function ensureView(profile, tab) {
   views.set(tab.id, view);
   win.contentView.addChildView(view);
   const wc = view.webContents;
+  try { wc.setUserAgent(CHROME_UA); } catch { /* sessão já cobre */ }
   wc.setZoomFactor(tab.zoom || 1);
+  layout(); // bounds certos desde a criação, sem faixa vazia até o próximo resize
   const sync = () => {
     const url = wc.getURL();
     const isNewTab = url.startsWith('file://') && url.includes('newtab.html');
@@ -240,6 +322,7 @@ function ensureView(profile, tab) {
       const t = store.addTab(owner.id); activateTab(owner.id, t.id); }
     else if (mod && k === 'w') closeTab(tab.id);
     else if (mod && (k === 'l' || k === 'f' || k === 'd')) { win.webContents.focus(); win.webContents.send('ui:shortcut', k); }
+    else if (k === 'escape' && findOpen) { _e.preventDefault(); win.webContents.focus(); win.webContents.send('ui:shortcut', 'escape'); }
     else if (mod && (k === '=' || k === '+')) setZoom(profile.id, tab.id, (tab.zoom || 1) + 0.1);
     else if (mod && k === '-') setZoom(profile.id, tab.id, (tab.zoom || 1) - 0.1);
     else if (mod && k === '0') setZoom(profile.id, tab.id, 1);
@@ -337,11 +420,13 @@ function openPanel(panelId) {
   if (!panel) return;
   openPanelId = openPanelId === panelId ? null : panelId;
   if (openPanelId && !panelViews.has(panelId)) {
+    applyChromeIdentity(session.fromPartition('persist:painel-' + panelId));
     const view = new WebContentsView({ webPreferences: {
       partition: 'persist:painel-' + panelId, sandbox: true, contextIsolation: true, nodeIntegration: false,
     }});
     panelViews.set(panelId, view);
     win.contentView.addChildView(view);
+    try { view.webContents.setUserAgent(CHROME_UA); } catch { /* sessão já cobre */ }
     view.webContents.on('will-navigate', (e, url) => {
       if (url.startsWith('orion-panel://retry')) { e.preventDefault(); loadPanelUrl(panel, view); }
       else if (url.startsWith('orion-panel://open-app')) { e.preventDefault(); tryOpenMerlin(); setTimeout(() => loadPanelUrl(panel, view), 2500); }
@@ -362,7 +447,7 @@ function openPanel(panelId) {
     const v = panelViews.get(panelId);
     if (v && v.webContents.getURL().includes('panel-offline')) loadPanelUrl(panel, v);
   }
-  layout(); pushState();
+  layout(); scheduleLayout(); pushState();
 }
 
 // --- Extensões (loja) ---
@@ -400,9 +485,9 @@ async function installExtensionFromStore(profile, input) {
   const id = parseExtensionId(input);
   if (!id) throw new Error('não achei a extensão aí. Cole o endereço completo da página dela na Chrome Web Store (ex.: chromewebstore.google.com/detail/nome/…), ou abra a loja pelo botão acima, entre na página da extensão e toque em “Instalar esta extensão”.');
   const url = 'https://clients2.google.com/service/update2/crx?response=redirect'
-    + '&prodversion=131.0.0.0&acceptformat=crx2,crx3'
+    + '&prodversion=' + chromeMajor(process.versions.chrome) + '.0.0.0&acceptformat=crx2,crx3'
     + '&x=' + encodeURIComponent('id=' + id + '&installsource=ondemand&uc');
-  const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+  const res = await fetch(url, { headers: { 'User-Agent': CHROME_UA } });
   if (!res.ok) throw new Error('a Chrome Web Store recusou o download (HTTP ' + res.status + ')');
   const buffer = Buffer.from(await res.arrayBuffer());
   if (buffer.length < 100) throw new Error('download vazio — confira o ID/URL da extensão');
@@ -573,6 +658,10 @@ function profileContextMenu(profileId) {
     { label: 'Limpar histórico deste perfil', click: () => { store.clearHistory(p.id); pushState(); } },
   ]).popup({ window: win });
 }
+function openExtensionStore() {
+  const p = globalActiveTab().profile;
+  const t = store.addTab(p.id, WEBSTORE_URL); activateTab(p.id, t.id); setDrawer(null);
+}
 function buildMenu() {
   const ready = updateInfo && updateInfo.state === 'ready';
   const template = [
@@ -589,6 +678,7 @@ function buildMenu() {
       profileSubmenu('Nova aba em outro perfil', p => { const t = store.addTab(p.id); activateTab(p.id, t.id); }),
       { label: 'Nova janela', accelerator: 'CmdOrCtrl+N', click: () => createWindow() },
       { label: 'Novo perfil (sem limite)', click: () => { const p = store.addProfile('Novo perfil'); activateTab(p.id, p.activeTabId); } },
+      { label: 'Loja de extensões…', click: () => openExtensionStore() },
       { type: 'separator' },
       { label: 'Salvar página…', accelerator: 'CmdOrCtrl+S', click: async () => {
           const { tab } = globalActiveTab();
@@ -622,7 +712,8 @@ function buildMenu() {
 }
 
 const validSender = e => [...windows].some(w => !w.isDestroyed() && e.sender === w.webContents)
-  || !!(drawerView && !drawerView.webContents.isDestroyed() && e.sender === drawerView.webContents);
+  || !!(drawerView && !drawerView.webContents.isDestroyed() && e.sender === drawerView.webContents)
+  || !!(modalView && !modalView.webContents.isDestroyed() && e.sender === modalView.webContents);
 const str = (v, max) => typeof v === 'string' ? v.slice(0, max) : '';
 
 function registerIpc() {
@@ -679,7 +770,8 @@ function registerIpc() {
     else wc.findInPage(q, { forward: forward !== false, findNext: true });
     pushState(); return publicState();
   });
-  on('find:stop', () => { activeView().webContents.stopFindInPage('clearSelection'); findResult = null; pushState(); return publicState(); });
+  on('find:set-open', ({ open }) => { findOpen = !!open; return publicState(); });
+  on('find:stop', () => { findOpen = false; try { activeView().webContents.stopFindInPage('clearSelection'); } catch {} findResult = null; pushState(); return publicState(); });
   on('bookmark:toggle', () => {
     const { profile: p, tab } = globalActiveTab();
     if (tab && /^https?:/i.test(tab.url)) store.toggleBookmark(p.id, tab.url, tab.title);
@@ -696,8 +788,7 @@ function registerIpc() {
   on('drawer:toggle', ({ name }) => { const n = str(name, 32); setDrawer(openDrawerId === n ? null : n); return publicState(); });
   on('drawer:open', ({ name }) => { setDrawer(str(name, 32)); return publicState(); });
   on('drawer:close', () => { setDrawer(null); return publicState(); });
-  on('ext:open-store', () => { const p = globalActiveTab().profile;
-    const t = store.addTab(p.id, WEBSTORE_URL); activateTab(p.id, t.id); setDrawer(null);
+  on('ext:open-store', () => { openExtensionStore();
     pushState(); return publicState(); });
   on('ext:install-current', async () => { const a = globalActiveTab();
     const d = a.tab && detectStoreExtension(a.tab.url);
@@ -752,6 +843,16 @@ function registerIpc() {
     store.reorderTab(null, str(tabId, 64), str(targetTabId, 64));
     pushState(); return publicState(); });
   on('ui:vertical-tabs', ({ on: enabled }) => { store.setVerticalTabs(!!enabled); buildMenu(); pushState(); return publicState(); });
+  on('ui:open-profile-modal', ({ id }) => {
+    const p = id ? store.profile(str(id, 64)) : null;
+    openModalView('profile', p ? { id: p.id, name: p.name, color: p.color } : {});
+    return publicState(); });
+  on('ui:open-group-modal', ({ groupId, tabId }) => {
+    const f = groupId ? store.findGroup(str(groupId, 64)) : null;
+    openModalView('group', f ? { groupId: f.group.id, name: f.group.name, color: f.group.color }
+      : { tabId: str(tabId, 64) });
+    return publicState(); });
+  on('ui:close-modal', () => { closeModalView(); return publicState(); });
   on('menu:tab', ({ tabId }) => { tabContextMenu(str(tabId, 64)); return publicState(); });
   on('menu:group', ({ groupId }) => { groupContextMenu(str(groupId, 64)); return publicState(); });
   on('menu:profile', ({ id }) => { profileContextMenu(str(id, 64)); return publicState(); });
@@ -763,6 +864,42 @@ function registerIpc() {
   on('update:install', async () => { if (updateInfo) await promptAndInstall(updateInfo); return publicState(); });
   on('update:postpone', () => { store.setUpdate({ postponedUntil: Date.now() + POSTPONE_MS }); pushState(); return publicState(); });
   on('update:open', () => { if (updateInfo && updateInfo.url) shell.openExternal(updateInfo.url); return publicState(); });
+}
+
+// Smoke headless (ORION_SMOKE=1): abre o modal de perfil sobre a página,
+// confere formulário visível e bounds cheios, fecha e confere a página
+// ocupando a largura toda e o UA Chrome sem Electron/Orion.
+async function runSmoke() {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  try {
+    openModalView('profile', {});
+    await wait(800);
+    const info = await modalView.webContents.executeJavaScript(
+      "({ title: document.getElementById('modal-title').textContent,"
+      + " visible: !document.getElementById('modal').hidden,"
+      + " formW: document.getElementById('modal-form').getBoundingClientRect().width,"
+      + " focused: document.activeElement && document.activeElement.id })");
+    const [cw, ch] = win.getContentSize();
+    const mb = modalView.getBounds();
+    closeModalView();
+    await wait(200);
+    const active = globalActiveTab();
+    const tv = views.get(active.tab.id);
+    const tb = tv.getBounds();
+    const ua = tv.webContents.getUserAgent();
+    const modalOk = info.visible && info.formW > 200 && info.title === 'Novo perfil'
+      && mb.x === 0 && mb.y === 0 && mb.width === cw && mb.height === ch && !modalView;
+    const layoutOk = tb.x + tb.width === cw;
+    const uaOk = /Chrome\/\d+\.0\.0\.0/.test(ua) && !/Electron|Orion/.test(ua);
+    console.log('ORION_SMOKE_OK perfis=' + store.state.profiles.length
+      + ' paineis=' + PANELS.map(x => x.id).join(',')
+      + ' modal=' + (modalOk ? 'ok' : 'FALHOU ' + JSON.stringify({ info, mb, cw, ch }))
+      + ' layout=' + (layoutOk ? 'ok' : 'FALHOU ' + JSON.stringify({ tb, cw }))
+      + ' ua=' + (uaOk ? 'ok' : 'FALHOU ' + ua));
+  } catch (e) {
+    console.log('ORION_SMOKE_FALHOU ' + String(e && e.message || e));
+  }
+  setTimeout(() => app.quit(), 300);
 }
 
 function createWindow() {
@@ -778,8 +915,10 @@ function createWindow() {
   w.setMenuBarVisibility(true);
   buildMenu();
   w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  w.on('resize', layout);
-  w.on('focus', () => { win = w; layout(); pushState(); });
+  w.on('resize', () => { if (win === w) { layout(); scheduleLayout(); } });
+  for (const ev of ['maximize', 'unmaximize', 'restore', 'enter-full-screen', 'leave-full-screen', 'show'])
+    w.on(ev, () => { if (win === w) { layout(); scheduleLayout(); } });
+  w.on('focus', () => { win = w; layout(); scheduleLayout(); pushState(); });
   w.on('closed', () => { windows.delete(w); if (win === w) win = [...windows][0] || null; });
   w.webContents.once('did-finish-load', () => {
     const active = globalActiveTab();
@@ -787,10 +926,7 @@ function createWindow() {
     setInterval(sweepDormant, 60 * 1000);
     runUpdateCycle(false);
     setInterval(() => runUpdateCycle(false), CHECK_INTERVAL_MS);
-    if (process.env.ORION_SMOKE) {
-      console.log('ORION_SMOKE_OK perfis=' + store.state.profiles.length + ' paineis=' + PANELS.map(x => x.id).join(','));
-      setTimeout(() => app.quit(), 1200);
-    }
+    if (process.env.ORION_SMOKE) runSmoke();
   });
 }
 
