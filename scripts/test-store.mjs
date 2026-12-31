@@ -162,6 +162,12 @@ check('atualização: asset por plataforma, sha256 e script seguro', () => {
   assert.equal(assetSha256(assets[0]), 'a'.repeat(64));
   const win = buildInstallScript({ platform: 'win32', installer: 'C:\\tmp\\Orion-Setup.exe', exePath: 'C:\\Orion\\Orion.exe', pid: 123 });
   assert.ok(win.includes('/S') && win.includes('Get-Process -Id 123'));
+  assert.ok(win.includes('atualizacao.log') && win.includes('WaitForExit') && win.includes('reaberto'));
+  assert.ok(win.includes('Programs\\Orion Navegador') && win.includes('for ($i = 0; $i -lt 30'));
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.build.nsis.createDesktopShortcut, 'always');
+  assert.equal(pkg.build.nsis.createStartMenuShortcut, true);
+  assert.equal(pkg.build.nsis.oneClick, false);
   const lin = buildInstallScript({ platform: 'linux', installer: '/tmp/Orion.AppImage', exePath: '', pid: 123, appImagePath: '/home/u/Orion.AppImage' });
   assert.ok(lin.includes('kill -0 123') && lin.includes('mv'));
   assert.equal(buildInstallScript({ platform: 'linux', installer: '/tmp/o.deb', exePath: '', pid: 1, appImagePath: null }), null);
@@ -257,3 +263,75 @@ check('migração: estado antigo sem grupos ganha groups/settings', () => {
 });
 fs.rmSync(dir3, { recursive: true, force: true });
 console.log(`\nTotal com abas agrupáveis: ${n} testes passaram`);
+
+// --- Aba com perfil próprio + ícone/avatar ---
+const { isMuseUrl, chooseAvatarCandidate, pickTabIcon, sanitizeIconUrl } =
+  createRequire(import.meta.url)('../src/main/lib.js');
+const dir4 = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-test4-'));
+const file4 = path.join(dir4, 'estado.json');
+const s5 = new Store(file4);
+const contas = [s5.activeProfile()];
+for (let i = 2; i <= 10; i++) contas.push(s5.addProfile('Muse ' + i));
+check('10 abas, 10 perfis, lado a lado na ordem global', () => {
+  const tabs = contas.map((p, i) => s5.addTab(p.id, 'https://muse.ai/chat/' + i));
+  const all = s5.allTabs();
+  assert.equal(new Set(tabs.map(t => t.profileId)).size, 10);
+  assert.ok(tabs.every(t => all.some(x => x.tab.id === t.id && x.profile.id === t.profileId)));
+  // isolamento de estado: histórico/favoritos não vazam entre perfis
+  s5.addHistory(contas[0].id, 'https://muse.ai/a', 'A');
+  assert.equal(s5.profile(contas[1].id).history.length, 0);
+  s5.__tabs = tabs;
+});
+check('trocar perfil da aba: mantém posição, limpa avatar e grupo', () => {
+  const tab = s5.__tabs[0];
+  const g = s5.createGroup(contas[0].id, 'G', '#06b6d4', tab.id);
+  s5.updateTab(contas[0].id, tab.id, { icon: 'https://cdn.example/avatar1.png', favicon: 'https://muse.ai/favicon.ico' });
+  const orderBefore = [...s5.state.tabOrder];
+  const moved = s5.setTabProfile(tab.id, contas[1].id);
+  assert.equal(moved.profileId, contas[1].id);
+  assert.equal(moved.icon, null); // outra conta, outro avatar
+  assert.equal(moved.favicon, 'https://muse.ai/favicon.ico');
+  assert.equal(moved.groupId, null);
+  assert.deepEqual(s5.state.tabOrder, orderBefore);
+  assert.equal(s5.findTab(tab.id).profile.id, contas[1].id);
+  assert.equal(s5.setTabProfile(tab.id, 'perfil-inexistente'), null);
+  assert.equal(s5.setTabProfile(tab.id, contas[1].id).id, tab.id); // mesmo perfil: no-op
+});
+check('nova aba nasce no perfil pedido; fechar não recria aba em outro perfil', () => {
+  const t = s5.addTab(contas[3].id, 'https://example.com');
+  assert.equal(t.profileId, contas[3].id);
+  const before = s5.allTabs().length;
+  s5.closeTab(contas[3].id, t.id);
+  assert.equal(s5.allTabs().length, before - 1);
+  // perfil sem abas é válido; persistência mantém aba-perfil e ordem
+  const back = new Store(file4);
+  assert.deepEqual(back.state.tabOrder, s5.state.tabOrder);
+  assert.ok(back.allTabs().every(x => x.tab.profileId === x.profile.id));
+});
+check('ícone: avatar Muse vence favicon; fora do Muse, favicon', () => {
+  const avatar = { src: 'https://cdn.example/avatar-mira.png', alt: 'Mirajane avatar',
+    width: 48, height: 48, naturalWidth: 256, inHeader: true, rounded: true };
+  const logo = { src: 'https://muse.ai/logo.png', alt: 'logo', width: 32, height: 32, naturalWidth: 64 };
+  assert.equal(chooseAvatarCandidate([logo, avatar], 'https://muse.ai/chat'), avatar.src);
+  assert.equal(chooseAvatarCandidate([avatar], 'https://example.com/'), null);
+  assert.equal(chooseAvatarCandidate([logo], 'https://muse.ai/'), null); // sem avatar: favicon
+  assert.ok(isMuseUrl('https://muse.ai/x') && isMuseUrl('https://app.muse.ai/x'));
+  assert.ok(!isMuseUrl('https://muse.ai.evil.com/x') && !isMuseUrl('https://example.com'));
+  assert.equal(pickTabIcon({ icon: avatar.src, favicon: 'https://muse.ai/favicon.ico' }), avatar.src);
+  assert.equal(pickTabIcon({ icon: null, favicon: 'https://muse.ai/favicon.ico' }), 'https://muse.ai/favicon.ico');
+  assert.equal(sanitizeIconUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeIconUrl('blob:https://muse.ai/x'), null);
+  assert.equal(sanitizeIconUrl('file:///etc/passwd'), null);
+});
+check('migração v3: abas ganham profileId e ordem global', () => {
+  const old = { version: 3, activeProfileId: 'p1', profiles: [
+    { id: 'p1', name: 'A', color: '#8b5cf6', tabs: [{ id: 't1', url: 'https://a.com', title: 'A' }], activeTabId: 't1', groups: [] },
+    { id: 'p2', name: 'B', color: '#f97316', tabs: [{ id: 't2', url: 'https://b.com', title: 'B' }], activeTabId: 't2', groups: [] }] };
+  fs.writeFileSync(file4, JSON.stringify(old));
+  const m = new Store(file4);
+  assert.equal(m.state.version, 4);
+  assert.deepEqual(m.state.tabOrder, ['t1', 't2']);
+  assert.equal(m.findTab('t2').tab.profileId, 'p2');
+});
+fs.rmSync(dir4, { recursive: true, force: true });
+console.log(`\nTotal com aba-perfil: ${n} testes passaram`);
