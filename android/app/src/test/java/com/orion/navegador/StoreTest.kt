@@ -1,0 +1,153 @@
+package com.orion.navegador
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class StoreTest {
+    @Test fun perfisIlimitados() {
+        val s = Store(); repeat(80) { s.createProfile("P$it", 0) }
+        assertEquals(80, s.profiles.size)
+        assertEquals(80, s.profiles.map { it.id }.toSet().size)
+    }
+    @Test fun persistencia() {
+        val s = Store(); val p = s.createProfile("Muse 1", 123)
+        s.newTab(p.id, "https://example.com"); s.addFavorite(p.id, "Ex", "https://example.com")
+        val back = Store.fromJson(s.toJson())
+        assertEquals(1, back.profiles.size); assertEquals("Muse 1", back.profiles[0].name)
+        assertEquals(1, back.tabs.size); assertEquals(1, back.favorites[p.id]?.size)
+    }
+    @Test fun estadoCorrompidoNaoQuebra() { assertEquals(0, Store.fromJson("{quebrado").profiles.size) }
+    @Test fun normalizeUrl() {
+        assertEquals("https://example.com", Store.normalizeUrl("example.com"))
+        assertTrue(Store.normalizeUrl("orion navegador").startsWith("https://duckduckgo.com/?q="))
+        assertEquals("https://x.com/a", Store.normalizeUrl("https://x.com/a"))
+    }
+    @Test fun versoes() {
+        assertTrue(Store.isNewer("v0.3.0", "0.2.0")); assertFalse(Store.isNewer("0.2.0", "0.2.0"))
+        assertFalse(Store.isNewer("0.1.9", "0.2.0"))
+    }
+    @Test fun gruposDeAbas() {
+        val s = Store(); val p = s.createProfile("A", 0)
+        val t1 = s.newTab(p.id, "https://a.com"); val t2 = s.newTab(p.id, "https://b.com")
+        val g = s.createGroup(p.id, "Estudo", 0x0891B2, t1.id)
+        assertEquals(g.id, s.tabs.first { it.id == t1.id }.groupId)
+        assertTrue(s.assignTabToGroup(t2.id, g.id))
+        assertFalse(s.assignTabToGroup(t2.id, "inexistente"))
+        s.renameGroup(g.id, "Trabalho"); assertEquals("Trabalho", s.group(g.id)?.name)
+        s.activeTabId = t1.id
+        assertFalse(s.setGroupCollapsed(g.id, true)) // ativa dentro: não recolhe
+        s.activeTabId = "outra"; assertTrue(s.setGroupCollapsed(g.id, true))
+        // persistência
+        val back = Store.fromJson(s.toJson())
+        assertEquals(1, back.groups.size); assertEquals("Trabalho", back.groups[0].name)
+        assertTrue(back.groups[0].collapsed)
+        assertEquals(2, back.tabs.count { it.groupId == g.id })
+        // fechar grupo
+        assertEquals(2, s.closeGroup(g.id).size); assertEquals(0, s.groups.size)
+    }
+    @Test fun grupoVazioSomeEDesagruparMantem() {
+        val s = Store(); val p = s.createProfile("A", 0)
+        val t = s.newTab(p.id, "https://a.com")
+        val g = s.createGroup(p.id, "Temp", 0, t.id)
+        s.ungroup(g.id); assertEquals(1, s.tabs.size); assertEquals(0, s.groups.size)
+        val g2 = s.createGroup(p.id, "Temp2", 0, t.id)
+        s.closeTab(t.id); assertEquals(0, s.groups.size)
+        // grupo é por perfil
+        val p2 = s.createProfile("B", 0); assertEquals(0, s.groupsOf(p2.id).size)
+    }
+    @Test fun abaComPerfilProprio() {
+        val s = Store()
+        val contas = (1..10).map { s.createProfile("Muse $it", 0) }
+        val tabs = contas.map { s.newTab(it.id, "https://muse.ai/chat") }
+        assertEquals(10, tabs.map { it.profileId }.toSet().size)
+        assertEquals(10, s.tabs.size) // lado a lado, ordem global
+        // trocar perfil: mantém posição, limpa avatar/grupo
+        val t = tabs[0]
+        val g = s.createGroup(contas[0].id, "G", 0, t.id)
+        t.icon = "https://cdn.example/avatar1.png"; t.favicon = "https://muse.ai/favicon.ico"
+        val pos = s.tabs.indexOf(t)
+        val moved = s.setTabProfile(t.id, contas[1].id)
+        assertEquals(contas[1].id, moved?.profileId)
+        assertNull(moved?.icon); assertEquals("https://muse.ai/favicon.ico", moved?.favicon)
+        assertNull(moved?.groupId); assertEquals(pos, s.tabs.indexOf(t))
+        assertNull(s.setTabProfile(t.id, "inexistente"))
+        // persistência aba-perfil + ícones
+        val back = Store.fromJson(s.toJson())
+        assertEquals(contas[1].id, back.tab(t.id)?.profileId)
+        assertEquals("https://muse.ai/favicon.ico", back.tab(t.id)?.favicon)
+    }
+    @Test fun iconeAvatarMuse() {
+        val avatar = AvatarCandidate("https://cdn.example/avatar-mira.png", "Mirajane avatar",
+            "", 48, 48, 256, inHeader = true, rounded = true)
+        val logo = AvatarCandidate("https://muse.ai/logo.png", "logo", "", 32, 32, 64)
+        assertEquals(avatar.src, Store.chooseAvatarCandidate(listOf(logo, avatar), "https://muse.ai/chat"))
+        assertNull(Store.chooseAvatarCandidate(listOf(avatar), "https://example.com/"))
+        assertNull(Store.chooseAvatarCandidate(listOf(logo), "https://muse.ai/"))
+        assertTrue(Store.isMuseUrl("https://app.muse.ai/x"))
+        assertFalse(Store.isMuseUrl("https://muse.ai.evil.com/x"))
+        assertNull(Store.sanitizeIconUrl("javascript:alert(1)"))
+        assertNull(Store.sanitizeIconUrl("blob:https://muse.ai/x"))
+        val s = Store(); val p = s.createProfile("A", 0); val t = s.newTab(p.id)
+        t.favicon = "https://muse.ai/favicon.ico"; t.icon = avatar.src
+        assertEquals(avatar.src, s.tabIcon(t))
+        t.icon = null; assertEquals("https://muse.ai/favicon.ico", s.tabIcon(t))
+    }
+    @Test fun nomeDePerfilUnico() {
+        val s = Store(); s.createProfile("Principal", 0)
+        assertEquals("1", s.createProfile("1", 0).name)
+        assertEquals("2", s.createProfile("2", 0).name)
+        assertEquals("3", s.createProfile("2", 0).name) // 2 existe -> próximo livre
+        assertEquals("4", s.createProfile("2", 0).name)
+        assertEquals("Muse 2", s.createProfile("Muse 2", 0).name)
+        assertEquals("Muse 3", s.createProfile("  Muse   2 ", 0).name)
+        assertEquals("Novo perfil", s.createProfile("Novo perfil", 0).name)
+        assertEquals("Novo perfil (2)", s.createProfile("Novo perfil", 0).name)
+        val one = s.profiles.first { it.name == "1" }
+        assertEquals("5", s.renameProfile(one.id, "2")?.name) // renomear numera
+        assertEquals("5", s.renameProfile(one.id, "5")?.name) // próprio nome fica
+        assertEquals(s.profiles.size, s.profiles.map { it.name.lowercase() }.toSet().size)
+        // duplicados antigos vindos do disco renomeiam na abertura, sem apagar ninguém
+        val raw = Store.fromJson(s.toJson())
+        raw.profiles[1].name = "2"; raw.profiles[2].name = "2"
+        val idsBefore = raw.profiles.map { it.id }
+        val legacy = Store.fromJson(raw.toJson())
+        assertEquals(idsBefore, legacy.profiles.map { it.id }) // ninguém apagado
+        assertEquals(1, legacy.profiles.count { it.name == "2" })
+        assertEquals(legacy.profiles.size, legacy.profiles.map { it.name.lowercase() }.toSet().size)
+        assertEquals("6", legacy.createProfile("2", 0).name) // 2,3,4,5 já existem
+    }
+    @Test fun configuracoes0311() {
+        val s = Store(); val p = s.createProfile("A", 0); s.newTab(p.id)
+        s.settings.theme = "light"; s.settings.fontScale = 115
+        s.settings.searchEngine = "google"; s.settings.blockThirdPartyCookies = true
+        val back = Store.fromJson(s.toJson())
+        assertEquals("light", back.settings.theme); assertEquals(115, back.settings.fontScale)
+        assertEquals("google", back.settings.searchEngine)
+        assertTrue(back.settings.blockThirdPartyCookies); assertTrue(back.settings.blockTrackers)
+        // valores inválidos do disco voltam ao padrão, sem quebrar
+        val raw = Store.fromJson(s.toJson().replace("\"light\"", "\"neon\""))
+        assertEquals("dark", raw.settings.theme)
+        assertTrue(Store.normalizeUrl("orion navegador", "google")
+            .startsWith("https://www.google.com/search?q="))
+        assertTrue(Store.normalizeUrl("orion navegador", "bing")
+            .startsWith("https://www.bing.com/search?q="))
+        assertTrue(Store.isTrackerHost("www.google-analytics.com"))
+        assertTrue(Store.isTrackerHost("connect.facebook.net"))
+        assertFalse(Store.isTrackerHost("muse.ai")); assertFalse(Store.isTrackerHost(null))
+        assertTrue(Store.isNewer("v0.3.11", "0.3.1")); assertFalse(Store.isNewer("v0.3.11", "0.3.11"))
+    }
+    @Test fun fecharPerfilMantemDados() {
+        val s = Store(); val a = s.createProfile("A", 0); val b = s.createProfile("B", 0)
+        s.newTab(a.id, "https://a.com"); s.addFavorite(a.id, "A", "https://a.com")
+        val tb = s.newTab(b.id, "https://b.com")
+        val removed = s.closeProfileTabs(a.id)
+        assertEquals(1, removed.size); assertEquals(1, s.tabs.size)
+        assertEquals(2, s.profiles.size) // perfil continua, só fechou
+        assertEquals(1, s.favorites[a.id]?.size)
+        assertEquals(tb.id, s.activeTabId)
+    }
+    @Test fun excluirPerfilLimpaAbas() {
+        val s = Store(); val p = s.createProfile("A", 0); s.newTab(p.id)
+        s.deleteProfile(p.id); assertEquals(0, s.tabs.size)
+    }
+}
