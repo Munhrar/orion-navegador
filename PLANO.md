@@ -104,3 +104,12 @@ Atualização silenciosa implementada de verdade (padrão Merlin): menu Sobre/Ve
 Motor: dependência trocada para castLabs ECS v45.5.0+wvcus (GitHub, fora do registro npm) com components.whenReady() protegido; binário ECS não executado neste ambiente (smoke com Electron comum), validar Widevine no PC do Daniel. Assinatura EVS de produção no build Windows.
 Testes: 21/21 de lógica pura + smoke headless. Nada publicado no GitHub.
 
+
+## 11. Android adiantado (31/12/2026, pedido do Daniel)
+Fase 3 iniciada em paralelo: app em `android/` (Kotlin leve, minSdk 21 = Android 5.0+),
+perfis ilimitados via ProfileStore com detecção em runtime e fallback com aviso quando o
+WebView do aparelho não suporta multi-profile. Matriz de compatibilidade e limitações em
+`android/README.md`. APK gerado pelo workflow `build-android.yml` (artefato ou anexo da
+release como `OrionNavegador-android.apk`) — é esse o link para o celular do Daniel.
+
+Decisão do Daniel (31/12/2026): abas agrupáveis estilo Vivaldi (conceito, desenho original Orion) no desktop e no Android — grupos com nome/cor por perfil, recolher/expandir, fechar grupo, arrastar aba para o grupo e abas verticais opcionais no desktop. Implementado na cópia `orion-navegador-abas/` para fundir após o lançamento.

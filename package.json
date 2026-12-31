@@ -1,11 +1,9 @@
 {
-  "author": {"name": "Munhrar", "email": "Munhrar@users.noreply.github.com"},
   "build": {
     "appId": "com.orion.navegador",
     "directories": {
       "output": "release"
     },
-    "electronDownload": {"mirror": "https://github.com/castlabs/electron-releases/releases/download/"},
     "files": [
       "src/**/*",
       "brand/orion-navegador.ico",
@@ -36,6 +34,9 @@
         "nsis",
         "msi"
       ]
+    },
+    "electronDownload": {
+      "mirror": "https://github.com/castlabs/electron-releases/releases/download/"
     }
   },
   "description": "Navegador com perfis ilimitados e isolados, projetos Orion integrados como painéis leves.",
@@ -54,5 +55,9 @@
     "start": "electron .",
     "test": "node scripts/test-store.mjs"
   },
-  "version": "0.2.0"
+  "version": "0.2.1",
+  "author": {
+    "name": "Munhrar",
+    "email": "Munhrar@users.noreply.github.com"
+  }
 }
