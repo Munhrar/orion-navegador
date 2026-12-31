@@ -477,23 +477,43 @@ check('modal de perfil: view no topo, claro, cancelar/concluir restaura', () => 
   assert.ok(main.includes("openModalView('profile', {})"), 'smoke abre o modal de perfil');
   assert.ok(main.includes("modal=' + (modalOk ? 'ok'"), 'smoke confere o modal');
 });
-check('cabeçalho: perfis, abas em largura toda e endereço em linhas separadas', () => {
+check('cabeçalho compacto: perfis+abas na mesma linha, endereço logo abaixo, só … ao lado', () => {
   const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
   const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
-  const iProf = html.indexOf('id="profiles-row"'), iTabs = html.indexOf('id="tabs-row"'),
-    iNav = html.indexOf('id="nav-row"'), iAddr = html.indexOf('id="address"');
-  assert.ok(iProf > -1 && iProf < iTabs && iTabs < iNav && iNav < iAddr,
-    'ordem: perfis, abas, navegação/endereço');
-  const tabsRow = html.slice(iTabs, iNav);
-  assert.ok(tabsRow.includes('id="tabs"') && tabsRow.includes('id="add-tab"')
-    && tabsRow.indexOf('id="tabs"') < tabsRow.indexOf('id="add-tab"'),
-    'botão + no fim da linha de abas');
-  assert.ok(!html.slice(iNav).includes('id="tabs"'), 'abas fora da linha do endereço');
-  assert.ok(/#tabs \{[^}]*overflow-x: auto/.test(css) && css.includes('#tabs::-webkit-scrollbar'), 'abas roláveis sem scrollbar visível');
-  assert.ok(/#tabs \{[^}]*flex: 1 1 auto/.test(css), 'abas ocupam a largura toda');
-  assert.ok(/\.tab \{[^}]*min-width: 72px/.test(css), 'aba encolhe até mínimo legível');
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
   const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  const iProf = html.indexOf('id="profiles-row"'), iNav = html.indexOf('id="nav-row"');
+  const topRow = html.slice(iProf, iNav), navRow = html.slice(iNav, html.indexOf('id="store-banner"'));
+  assert.ok(topRow.includes('id="profiles"') && topRow.includes('id="tabs"')
+    && topRow.includes('id="add-tab"'), 'perfis, abas e + na mesma linha');
+  assert.ok(!html.includes('id="tabs-row"'), 'sem linha separada de abas (espaço vazio some)');
+  assert.ok(!html.includes('id="brand"') && !topRow.includes('icon.png'),
+    'sem logo/nome Orion na barra (já está na barra de título)');
+  assert.ok(!html.includes('id="add-profile"') && !html.includes('id="add-group"'),
+    '+ Perfil e Grupo saíram da barra (menu … > Perfil)');
+  assert.deepEqual([...navRow.matchAll(/id="([^"]+)"/g)].map(m => m[1]),
+    ['nav-row', 'back', 'forward', 'reload', 'address', 'main-menu-btn'],
+    'ao lado do endereço, só o …');
+  assert.ok(!html.includes('id="star"') && !html.includes('id="zoom-'),
+    'favorito/zoom fora da barra (menu … > Página)');
+  assert.ok(/#tabs \{[^}]*overflow-x: auto/.test(css) && css.includes('#tabs::-webkit-scrollbar'),
+    'abas roláveis sem scrollbar visível');
+  assert.ok(/#profiles \{[^}]*max-width: 42%/.test(css), 'perfis não espremem as abas');
+  assert.ok(/\.tab \{[^}]*min-width: 72px/.test(css), 'aba encolhe até mínimo legível');
+  assert.ok(css.includes('padding: 6px 10px 6px 66px'), 'cabeçalho compacto');
   assert.ok(main.includes("cabecalho=' + (headOk"), 'smoke confere o cabeçalho');
+  assert.ok(main.includes('mesmaLinha') && main.includes('soMenu') && main.includes('semMarca'),
+    'smoke confere mesma linha, só … e sem marca');
+  // Painéis Orion: menores, mais para cima, só ícone, sem texto
+  assert.ok(!app.includes('panel-label') && app.includes("el('span', 'panel-icon', p.icon)"),
+    'painel só com ícone, sem letra');
+  assert.ok(css.includes('#sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: 56px'),
+    'lateral estreita');
+  assert.ok(/\.panel-btn, #toolbar button \{ width: 44px; height: 44px; min-height: 44px/.test(css),
+    'botão de painel 44x44 (alvo acessível)');
+  assert.ok(css.includes('padding: calc(var(--chrome-h, 102px) + 6px)'),
+    'painéis mais para cima, logo abaixo do cabeçalho compacto');
+  assert.ok(main.includes('const SIDEBAR_W = 56;'), 'layout usa a lateral estreita');
 });
 check('menu … no cabeçalho (sem Arquivo/Ajuda), só itens que funcionam', () => {
   const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
@@ -506,10 +526,11 @@ check('menu … no cabeçalho (sem Arquivo/Ajuda), só itens que funcionam', () 
   assert.ok(html.includes('id="main-menu-btn"') && html.includes('>…</button>'),
     'botão … (três pontinhos) no cabeçalho');
   for (const label of ['Nova guia', 'Nova janela', 'Nova janela privativa', '★ Favoritos',
-    '🕘 Histórico', 'Grupos de guias', '⬇ Downloads', '🧩 Extensões',
+    '🕘 Histórico', '⬇ Downloads', '🧩 Extensões',
     'Excluir dados de navegação', 'Imprimir…', 'Traduzir esta página', 'Tela dividida',
-    'Captura de tela', 'Localizar na página', 'Mais ferramentas', '⚙ Configurações',
-    'Ajuda e comentários', 'Fechar o Orion', 'Abrir arquivo…', 'Salvar página…'])
+    'Captura de tela', 'Localizar na página', '⚙ Configurações',
+    'Fechar o Orion', 'Abrir arquivo…', 'Salvar página…',
+    'Novo perfil (sem limite)', 'Novo grupo de abas', 'Favoritar esta página'])
     assert.ok(app.includes(label), 'menu …: ' + label);
   assert.ok(!app.includes("item('Senhas'"), 'sem Senhas: ainda não há gerenciador');
   for (const ch of ['app:open-file', 'app:save-page', 'app:quit', 'app:shortcuts', 'app:report-problem',
@@ -522,6 +543,36 @@ check('menu … no cabeçalho (sem Arquivo/Ajuda), só itens que funcionam', () 
   assert.ok(!html.includes('id="toolbar"'), 'sem duplicar favoritos/histórico/downloads/extensões/config na lateral');
   assert.ok(main.includes('setMenuBarVisibility(false)'),
     'menu nativo escondido: só o … no cabeçalho');
+});
+check('menu … por categorias: cada item na categoria certa, sem duplicar', () => {
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const menu = app.slice(app.indexOf("head('Guias e janelas')"), app.indexOf('const first =', app.indexOf("head('Guias e janelas')")));
+  const cats = [...menu.matchAll(/head\('([^']+)'\)/g)].map(m => m[1]);
+  assert.deepEqual(cats, ['Guias e janelas', 'Perfil', 'Página', 'Ferramentas', 'Configurações', 'Ajuda'],
+    'categorias na ordem');
+  const seg = (a, b) => menu.slice(menu.indexOf("head('" + a + "')"), b ? menu.indexOf("head('" + b + "')") : undefined);
+  const guias = seg('Guias e janelas', 'Perfil'), perfil = seg('Perfil', 'Página'),
+    pagina = seg('Página', 'Ferramentas'), ferr = seg('Ferramentas', 'Configurações'),
+    conf = seg('Configurações', 'Ajuda'), ajuda = seg('Ajuda', null);
+  for (const t of ['Nova guia', 'Nova janela privativa', 'Guias verticais', 'Tela dividida', 'Fechar o Orion'])
+    assert.ok(guias.includes(t), 'Guias e janelas: ' + t);
+  for (const t of ['Novo perfil (sem limite)', 'Reabrir perfil: ', 'Nova guia em: ', 'Novo grupo de abas'])
+    assert.ok(perfil.includes(t), 'Perfil: ' + t);
+  for (const t of ['Favoritar esta página', 'zoomRow', 'Imprimir…', 'Traduzir esta página',
+    'Captura de tela', 'Localizar na página', 'Salvar página…'])
+    assert.ok(pagina.includes(t), 'Página: ' + t);
+  for (const t of ['★ Favoritos', '🕘 Histórico', '⬇ Downloads', '🧩 Extensões',
+    'Abrir arquivo…', 'Excluir dados de navegação'])
+    assert.ok(ferr.includes(t), 'Ferramentas: ' + t);
+  assert.ok(conf.includes("item('⚙ Configurações', openDrawer('settings'))"), 'Configurações na categoria dela');
+  for (const t of ['Sobre o Orion Navegador', 'Verificar atualizações', 'Atualizar agora',
+    'Atalhos de teclado', 'Relatar um problema…'])
+    assert.ok(ajuda.includes(t), 'Ajuda: ' + t);
+  assert.ok(!menu.includes('el(\'hr\')'), 'sem item solto separado por linha: tudo em categoria');
+  const labels = [...menu.matchAll(/item\('([^']+)'/g)].map(m => m[1]);
+  assert.equal(new Set(labels).size, labels.length, 'nenhum item duplicado no menu');
+  assert.ok(app.includes("if (modalMode !== 'group') { window.orion.openGroupModal"),
+    'Novo grupo pelo menu abre a view do grupo (não a que está fechando)');
 });
 check('extensões num lugar só: sem botão Loja, gaveta com todas as opções', () => {
   const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
@@ -724,6 +775,14 @@ check('auditoria: updater exige asset exato, resultado e sem reabertura dupla', 
   assert.ok(main.includes('downloadedInstaller.version !== info.latest'), 'instalador amarrado à versão');
   assert.ok(main.includes('consumeUpdateResult'), 'falha de instalação registrada');
 });
+check('updater MSI: caminho com espaço vai entre aspas (não abre ajuda do msiexec)', () => {
+  const msi = buildInstallScript({ platform: 'win32', version: '0.3.6',
+    installer: 'C:\\Users\\danie\\AppData\\Roaming\\Orion Navegador\\updates\\OrionNavegador-Setup-0.3.6.msi',
+    exePath: 'C:\\Program Files\\Orion Navegador\\Orion Navegador.exe', pid: 7 });
+  assert.ok(msi.includes(`('/i "' + 'C:\\Users\\danie\\AppData\\Roaming\\Orion Navegador\\updates\\OrionNavegador-Setup-0.3.6.msi' + '" /qn /norestart`),
+    'msiexec recebe /i "<caminho com espaço>" /qn');
+  assert.ok(!msi.includes(`-ArgumentList '/i',`), 'sem array sem aspas');
+});
 check('auditoria: interface — CSP de ícones, menu no topo, gaveta preserva digitação', () => {
   const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
   const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
@@ -882,3 +941,61 @@ check('janela privativa: perfil efêmero some ao fechar e não restaura', () => 
   assert.ok(main.includes("'privativo-' + id"), 'sessão privativa em memória, sem persist:');
 });
 console.log('Total final com menu … + privativa: ok');
+
+check('fechar/excluir perfil nunca trava: limpeza com prazo, modal com watchdog e Esc', () => {
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  // Reproduz o travamento do print: clearStorageData/rmSync sem prazo
+  // seguravam a exclusão e o modal nunca fechava.
+  assert.ok(!main.includes('await ses.clearStorageData(); await ses.clearCache();'),
+    'limpeza de sessão não é aguardada sem prazo');
+  assert.ok(main.includes('comPrazo(ses.clearStorageData(), 2000)'), 'clearStorageData com timeout');
+  assert.ok(!main.includes("fs.rmSync(path.join(app.getPath('userData'), 'Partitions'"),
+    'rm síncrono não bloqueia o processo principal');
+  assert.ok(main.includes('closeModalView(); // modal sai já'), 'modal fecha antes da limpeza');
+  assert.ok(main.includes('modalWatchdog = setTimeout'), 'watchdog remove modal invisível/travado');
+  assert.ok(main.includes("input.key === 'Escape'") && main.includes('before-input-event'),
+    'Esc fecha o modal no processo principal');
+  assert.ok(main.includes("on('ui:modal-ready'"), 'renderer confirma renderização');
+  assert.ok(app.includes('window.orion.modalReady()'), 'modal confirma que apareceu');
+  assert.ok(app.includes('.catch(() => { closeModal();'), 'excluir destrava mesmo com erro');
+  // Fechar o perfil ATIVO (caso do print) troca o ativo e não trava o estado.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-fechar-'));
+  const st = new Store(path.join(dir, 'estado.json'));
+  const p1 = st.addProfile('1'); st.addProfile('3'); st.setActiveProfile(p1.id);
+  assert.equal(st.closeProfile(p1.id).id, p1.id, 'fecha o perfil ativo');
+  assert.notEqual(st.state.activeProfileId, p1.id, 'ativo passa para outro perfil aberto');
+  assert.ok(st.openTabs().length >= 1, 'sempre sobra aba aberta');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+console.log('Total final com anti-travamento fechar/excluir perfil: ok');
+
+check('atalho duplicado: MSI/NSIS mesmo escopo+nome e limpeza do antigo', () => {
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  // Mesmo escopo (por usuário) e mesmo nome => mesmo .lnk, sobrescreve.
+  assert.equal(pkg.build.msi.perMachine, false);
+  assert.equal(pkg.build.nsis.perMachine, false);
+  assert.equal(pkg.build.msi.shortcutName, 'Orion Navegador');
+  assert.equal(pkg.build.nsis.shortcutName, pkg.build.msi.shortcutName);
+  assert.equal(pkg.build.msi.createDesktopShortcut, 'always');
+  assert.equal(pkg.build.nsis.createDesktopShortcut, 'always');
+  // GUID do MSI é derivado deterministicamente do appId: appId nunca muda.
+  assert.equal(pkg.build.appId, 'com.orion.navegador');
+  const nsh = fs.readFileSync(new URL('../build/installer.nsh', import.meta.url), 'utf8');
+  assert.ok(nsh.includes('customInstall') && nsh.includes('SetShellVarContext all')
+    && nsh.includes('Delete "$DESKTOP\\Orion Navegador.lnk"')
+    && nsh.includes('SetShellVarContext current'), 'NSIS apaga o atalho público antigo');
+  const { duplicateDesktopShortcuts } = createRequire(import.meta.url)('../src/main/lib.js');
+  const base = { platform: 'win32', userDesktop: 'C:\\Users\\danie\\Desktop',
+    publicDesktop: 'C:\\Users\\Public\\Desktop', exists: () => true };
+  assert.deepEqual(duplicateDesktopShortcuts({ ...base,
+    exePath: 'C:\\Program Files\\Orion Navegador\\Orion Navegador.exe' }),
+    ['C:\\Users\\danie\\Desktop\\Orion Navegador.lnk'], 'MSI: some o do usuário');
+  assert.deepEqual(duplicateDesktopShortcuts({ ...base,
+    exePath: 'C:\\Users\\danie\\AppData\\Local\\Programs\\orion\\Orion Navegador.exe' }),
+    ['C:\\Users\\Public\\Desktop\\Orion Navegador.lnk'], 'NSIS: some o público');
+  assert.deepEqual(duplicateDesktopShortcuts({ ...base, exePath: 'C:\\Program Files\\x.exe',
+    exists: f => f.includes('Public') }), [], 'um só atalho: não mexe');
+  assert.deepEqual(duplicateDesktopShortcuts({ ...base, platform: 'linux',
+    exePath: '/usr/bin/orion' }), [], 'Linux: nada');
+});
