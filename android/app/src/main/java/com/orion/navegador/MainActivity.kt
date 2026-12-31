@@ -48,7 +48,7 @@ class MainActivity : Activity() {
     private val colors = listOf(0x7C3AED, 0xFF8A00, 0x0891B2, 0xDB2777, 0x16A34A, 0x2563EB, 0xDC2626, 0x9333EA)
     private var bg = Color.parseColor("#17102B")
     private var panel = Color.parseColor("#241547")
-    private var text = Color.WHITE
+    private var fgColor = Color.WHITE
     private var muted = Color.parseColor("#C4B5FD")
     private fun applyThemeColors() {
         val night = (resources.configuration.uiMode and
@@ -58,10 +58,10 @@ class MainActivity : Activity() {
             (store.settings.theme == "system" && !night)
         if (light) {
             bg = Color.parseColor("#F3EFFF"); panel = Color.parseColor("#E2D9FF")
-            text = Color.parseColor("#241547"); muted = Color.parseColor("#5B4A8A")
+            fgColor = Color.parseColor("#241547"); muted = Color.parseColor("#5B4A8A")
         } else {
             bg = Color.parseColor("#17102B"); panel = Color.parseColor("#241547")
-            text = Color.WHITE; muted = Color.parseColor("#C4B5FD")
+            fgColor = Color.WHITE; muted = Color.parseColor("#C4B5FD")
         }
     }
 
@@ -85,7 +85,7 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun btn(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label; setTextColor(text); setBackgroundColor(panel); minWidth = dp(44); minHeight = dp(44)
+        text = label; setTextColor(fgColor); setBackgroundColor(panel); minWidth = dp(44); minHeight = dp(44)
         textSize = 14f; setPadding(dp(8), 0, dp(8), 0)
         setOnClickListener { onClick() }
     }
@@ -101,7 +101,7 @@ class MainActivity : Activity() {
         nav.addView(btn("›") { currentWeb()?.takeIf { it.canGoForward() }?.goForward() })
         nav.addView(btn("⟳") { currentWeb()?.reload() })
         address = EditText(this).apply {
-            hint = "Buscar ou digitar endereço"; setTextColor(text); setHintTextColor(muted)
+            hint = "Buscar ou digitar endereço"; setTextColor(fgColor); setHintTextColor(muted)
             setBackgroundColor(panel); setSingleLine(); imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO
             setOnEditorActionListener { _, _, _ -> navigate(address.text.toString()); true }
         }
@@ -590,7 +590,7 @@ class MainActivity : Activity() {
         val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, names) {
             override fun getView(pos: Int, convert: View?, parent: ViewGroup): View {
                 val v = super.getView(pos, convert, parent) as TextView
-                v.setTextColor(text); v.setBackgroundColor(bg)
+                v.setTextColor(fgColor); v.setBackgroundColor(bg)
                 val d = getDrawable(icons[pos])?.mutate()
                 d?.setBounds(0, 0, dp(36), dp(36))
                 v.setCompoundDrawables(d, null, null, null)
@@ -648,7 +648,7 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(8), dp(16), dp(16))
         }
         fun head(t: String) = TextView(this).apply {
-            text = t; setTextColor(text); textSize = 18f; setPadding(0, dp(18), 0, dp(6)) }
+            text = t; setTextColor(fgColor); textSize = 18f; setPadding(0, dp(18), 0, dp(6)) }
         fun note(t: String) = TextView(this).apply {
             text = t; setTextColor(muted); textSize = 13f }
         fun toggle(label: String, get: () -> Boolean, set: (Boolean) -> Unit): Button {
