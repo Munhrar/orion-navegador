@@ -18,10 +18,29 @@ if (modalMode) document.body.classList.add('modal-mode');
 if (settingsMode) document.body.classList.add('settings-mode');
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-// ×/✎ dentro de botão: focável e acionável com Enter/Espaço.
-const pressable = (span) => { span.tabIndex = 0; span.setAttribute('role', 'button');
-  span.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); span.click(); } };
-  return span; };
+// ×/✎ em aba/perfil arrastável: agir já no pointerdown/mousedown. Esperar o
+// click falhava no uso real — o arrasto do pai ou uma re-renderização entre
+// apertar e soltar engolia o clique. A trava impede pointerdown+mousedown+
+// click do mesmo gesto de executar duas vezes.
+function bindPressAction(control, action) {
+  let fired = false;
+  const fire = (e) => {
+    if (e && e.button != null && e.button !== 0) return;
+    if (e) { e.preventDefault(); e.stopPropagation(); }
+    if (fired) return;
+    fired = true;
+    action();
+  };
+  control.draggable = false;
+  control.addEventListener('pointerdown', fire);
+  control.addEventListener('mousedown', fire);
+  control.addEventListener('click', fire);
+  control.addEventListener('dragstart', (e) => { e.preventDefault(); e.stopPropagation(); });
+  control.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') fire(e);
+  });
+  return control;
+}
 // Ícones dos produtos Orion: mesmo desenho/gradiente da marca (roxo→ciano,
 // detalhe laranja), um glifo por produto — estilo barra lateral do Brave.
 const PANEL_SVG = {
@@ -48,7 +67,8 @@ function render(s) {
   if (settingsMode) { renderSettings(s); if (window.orion.modalReady) window.orion.modalReady().catch(() => {}); return; }
   if (modalMode === 'menu') { if (!menuRendered) { menuRendered = true; toggleMenu(urlParams.get('kind') || 'main'); if (window.orion.modalReady) window.orion.modalReady().catch(() => {}); } return; }
   $('profiles').replaceChildren(...s.profiles.map(p => {
-    const b = el('button', 'profile' + (p.id === s.activeProfileId ? ' active' : ''));
+    const b = el('div', 'profile' + (p.id === s.activeProfileId ? ' active' : ''));
+    b.setAttribute('role', 'button'); b.tabIndex = 0;
     const onlyProfile = s.profiles.length <= 1;
     b.title = p.name + ' — ' + p.tabCount + ' aba(s), login isolado. '
       + 'O × fecha este perfil (preserva login e dados; reabra no menu … > Perfil). '
@@ -56,20 +76,22 @@ function render(s) {
     b.setAttribute('aria-label', 'Perfil ' + p.name);
     if (p.id === s.activeProfileId) b.setAttribute('aria-current', 'true');
     const dot = el('span', 'dot'); dot.style.background = p.color;
-    const edit = pressable(el('span', 'edit', '✎')); edit.title = 'Editar perfil ' + p.name;
+    const edit = el('button', 'edit', '✎'); edit.type = 'button';
+    edit.title = 'Editar perfil ' + p.name;
     edit.setAttribute('aria-label', edit.title);
-    edit.onclick = (e) => { e.stopPropagation();
-      window.orion.openProfileModal(p.id, 'edit'); };
-    const closeProfile = pressable(el('span', 'profile-close', '×'));
+    bindPressAction(edit, () => window.orion.openProfileModal(p.id, 'edit'));
+    const closeProfile = el('button', 'profile-close', '×'); closeProfile.type = 'button';
     closeProfile.title = onlyProfile
-      ? 'Não dá para fechar o único perfil aberto — abra outro antes'
+      ? 'Fechar perfil ' + p.name + ' e o Orion (preserva login e dados)'
       : 'Fechar perfil ' + p.name + ' (preserva login e dados)';
     closeProfile.setAttribute('aria-label', closeProfile.title);
-    closeProfile.onclick = (e) => { e.stopPropagation();
-      if (!onlyProfile) window.orion.closeProfile(p.id).then(render).catch(() => window.orion.getState().then(render).catch(() => {})); };
+    bindPressAction(closeProfile, () =>
+      window.orion.closeProfile(p.id).then(render).catch(() => window.orion.getState().then(render).catch(() => {})));
     b.append(dot, el('span', '', p.name), edit, closeProfile);
     b.oncontextmenu = (e) => { e.preventDefault(); window.orion.contextProfile(p.id); };
     b.onclick = () => window.orion.setProfile(p.id).then(render);
+    b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault(); window.orion.setProfile(p.id).then(render); } };
     return b;
   }));
   document.body.classList.toggle('vertical-tabs', !!s.verticalTabs);
@@ -205,12 +227,11 @@ function tabButton(s, t, group) {
   b.style.setProperty('--pcolor', t.profileColor || '#8b5cf6');
   // Botão de verdade (não span dentro de button arrastável: o clique no ×
   // era engolido pelo arrasto/botão pai e a aba não fechava).
-  const close = el('button', 'close', '×'); close.type = 'button'; close.title = 'Fechar aba';
-  close.setAttribute('aria-label', 'Fechar aba ' + (t.title || t.url || ''));
-  close.draggable = false;
-  close.onmousedown = (e) => e.stopPropagation();
-  close.onclick = (e) => { e.preventDefault(); e.stopPropagation();
-    window.orion.closeTab(t.id).then(render).catch(() => window.orion.getState().then(render).catch(() => {})); };
+  const close = el('button', 'close', '×'); close.type = 'button';
+  close.title = s.tabs.length <= 1 ? 'Fechar aba e o Orion' : 'Fechar aba';
+  close.setAttribute('aria-label', close.title + ': ' + (t.title || t.url || ''));
+  bindPressAction(close, () =>
+    window.orion.closeTab(t.id).then(render).catch(() => window.orion.getState().then(render).catch(() => {})));
   // Ícone da aba: avatar da assistente (Muse) ou favicon do site.
   const iconUrl = t.icon || t.favicon;
   if (iconUrl) {
@@ -293,7 +314,7 @@ function openGroupModal(info) {
 }
 const closeGroupModal = () => {
   $('group-modal').hidden = true; groupEdit = null;
-  if (modalMode) window.orion.closeModal();
+  if (modalMode) window.orion.closeModal(modalMode);
 };
 
 function listItem(title, sub, actions) {
@@ -472,7 +493,7 @@ function renderSettings(s) {
     nav.append(b);
   }
   const close = el('button', 'settings-close', '× Fechar');
-  close.onclick = () => window.orion.closeModal();
+  close.onclick = () => window.orion.closeModal('settings');
   nav.append(close);
   const body = el('section', 'settings-body');
   const card = (title) => { const c = el('div', 'settings-card');
@@ -494,7 +515,7 @@ function renderSettings(s) {
       row.append(dot, main);
       if (p.open) row.append(actBtn('Fechar', () => window.orion.closeProfile(p.id).then(render)));
       else row.append(actBtn('Abrir', () => window.orion.reopenProfile(p.id)
-        .then(st => { window.orion.closeModal(); render(st); })));
+        .then(st => { window.orion.closeModal('settings'); render(st); })));
       row.append(actBtn('Editar', () => window.orion.openProfileModal(p.id, 'edit')));
       if (settingsDeleteId === p.id) {
         row.append(actBtn('Confirmar exclusão', () => { settingsDeleteId = null;
@@ -530,7 +551,7 @@ function renderSettings(s) {
     const c2 = card('Página de nova guia');
     note(c2, 'Nova guia do Orion com favoritos e recentes do perfil ' + (profile ? profile.name : '') + '.');
     c2.append(actBtn('Abrir nova guia agora', () => { window.orion.addTab().then(render);
-      window.orion.closeModal().catch(() => {}); })); // ação antes de fechar (idem menu …)
+      window.orion.closeModal('settings').catch(() => {}); })); // ação antes de fechar (idem menu …)
   } else if (settingsSection === 'privacidade') {
     const c = card('Privacidade');
     const l = el('label', 'check'); const chk = el('input'); chk.type = 'checkbox';
@@ -668,7 +689,7 @@ function openModal(profile, action) {
 const closeModal = () => {
   profileNameCheckSeq++;
   $('modal').hidden = true; editingId = null; modalDeleteMode = false;
-  if (modalMode) window.orion.closeModal(); // remove a view e restaura a tela
+  if (modalMode) window.orion.closeModal(modalMode); // remove a view e restaura a tela
 };
 
 $('modal-name').addEventListener('input', updateProfileNameNote);
@@ -747,7 +768,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') {
     if (modalMode === 'profile') closeModal();
     else if (modalMode === 'group') closeGroupModal();
-    else if (modalMode === 'menu' || settingsMode) window.orion.closeModal();
+    else if (modalMode === 'menu' || settingsMode) window.orion.closeModal(modalMode);
     else if (drawerMode) window.orion.closeDrawer();
     else if (!$('find-row').hidden) closeFind(); }
 });
@@ -773,7 +794,7 @@ function toggleMenu(kind) {
   box.classList.remove('from-menubar');
   box.hidden = false;
   const s = state;
-  const close = () => { box.hidden = true; openMenuKind = null; window.orion.closeModal().catch(() => {}); };
+  const close = () => { box.hidden = true; openMenuKind = null; window.orion.closeModal('menu').catch(() => {}); };
   const item = (label, fn, hint, disabled) => {
     const b = el('button', 'menu-item');
     b.setAttribute('role', 'menuitem');
@@ -843,7 +864,7 @@ function toggleMenu(kind) {
       item('Abrir arquivo…', () => window.orion.openFile().then(render), 'Ctrl+O'),
       item('Excluir dados de navegação', () => window.orion.clearBrowsingData().then(render)),
     ]],
-    ['Configurações', [item('⚙ Configurações', openDrawer('settings'))]],
+    ['Configurações', [], () => window.orion.openDrawer('settings').then(render)],
     ['Ajuda', [
       item('Sobre o Orion Navegador (v' + s.version + ')', () => window.orion.about()),
       item('Verificar atualizações', () => window.orion.checkUpdate().then(render)),
@@ -860,14 +881,19 @@ function toggleMenu(kind) {
     for (const [j, b] of [...catList.children].entries()) {
       b.classList.toggle('active', j === i);
       b.setAttribute('aria-expanded', j === i ? 'true' : 'false'); }
-    sub.replaceChildren(...cats[i][1]); };
-  cats.forEach(([name], i) => {
+    sub.replaceChildren(...(cats[i][2]
+      ? [el('div', 'menu-direct-note', 'Clique em Configurações para abrir.')]
+      : cats[i][1])); };
+  cats.forEach(([name, , action], i) => {
     const b = el('button', 'menu-cat');
-    b.setAttribute('role', 'menuitem'); b.setAttribute('aria-haspopup', 'menu');
-    b.append(el('span', '', name), el('small', '', '›'));
+    b.setAttribute('role', 'menuitem');
+    if (!action) b.setAttribute('aria-haspopup', 'menu');
+    b.append(el('span', '', name));
+    if (!action) b.append(el('small', '', '›'));
     b.onmouseenter = () => showCat(i);
     b.onfocus = () => showCat(i);
-    b.onclick = () => showCat(i);
+    // Configurações abre direto a tela cheia: sem submenu de um item só.
+    b.onclick = action ? () => { action(); close(); } : () => showCat(i);
     catList.append(b);
   });
   box.replaceChildren(catList, sub);
@@ -878,7 +904,7 @@ function toggleMenu(kind) {
 function toggleMainMenu(force) { if (force === false) { $('main-menu').hidden = true; openMenuKind = null; } else toggleMenu('main'); }
 $('main-menu-btn').onclick = (e) => { e.stopPropagation(); toggleMenu('main'); };
 document.addEventListener('click', (e) => {
-  if (modalMode === 'menu' && !$('main-menu').contains(e.target)) window.orion.closeModal();
+  if (modalMode === 'menu' && !$('main-menu').contains(e.target)) window.orion.closeModal('menu');
   else if (!$('main-menu').hidden && !$('main-menu').contains(e.target)) { $('main-menu').hidden = true; openMenuKind = null; }
 });
 document.addEventListener('keydown', (e) => {

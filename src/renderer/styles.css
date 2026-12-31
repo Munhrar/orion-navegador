@@ -15,8 +15,11 @@ button:disabled { opacity: .35; cursor: default; }
 .profile { display: flex; align-items: center; gap: 7px; border-bottom: 3px solid transparent; }
 .profile .dot { width: 13px; height: 13px; border-radius: 50%; flex: none; }
 .profile.active { background: #46307a; border-bottom-color: #f97316; font-weight: 700; }
-.profile .edit { padding: 0 4px; opacity: .75; }
-.profile .profile-close { flex: none; min-width: 24px; min-height: 24px; padding: 0 5px;
+.profile { cursor: pointer; }
+.profile .edit { flex: none; background: transparent; border: 0; color: inherit; cursor: pointer;
+  min-width: 24px; min-height: 24px; padding: 0 4px; opacity: .75; }
+.profile .profile-close { flex: none; background: transparent; border: 0; color: inherit; cursor: pointer;
+  min-width: 24px; min-height: 24px; padding: 0 5px;
   border-radius: 7px; font-size: 17px; line-height: 22px; text-align: center; opacity: .9; }
 .profile .profile-close:hover { background: #7f1d2d; color: #fff; opacity: 1; }
 #address { flex: 1; min-width: 160px; height: 44px; border-radius: 22px; border: 1px solid #57407f;
@@ -212,3 +215,5 @@ body.settings-mode #drawer, body.settings-mode #main-menu { display: none !impor
 .menu-zoom { display: flex; align-items: center; gap: 8px; padding: 4px 12px; min-height: 44px; }
 .menu-zoom .mini { min-width: 44px; min-height: 44px; }
 .menu-zoom span:first-child { flex: 1; }
+
+.menu-direct-note { color: #c9b8ff; padding: 12px; font-size: 14px; }
