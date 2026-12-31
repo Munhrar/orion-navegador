@@ -423,7 +423,7 @@ class Store {
                 parts.size >= 2 -> parts.last()
                 else -> return null
             }
-            val clean = candidate.replace(Regex("(?i)^muse\s*"), "").trim().take(40)
+            val clean = candidate.replace(Regex("(?i)^muse\\s*"), "").trim().take(40)
             if (clean.isEmpty() || clean.equals("Muse", true) ||
                 clean.equals("Conversa", true) || clean.length > 40) return null
             return clean
