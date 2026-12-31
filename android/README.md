@@ -31,7 +31,8 @@ Outras limitações reais:
   Chrome Web Store e abre a página, sem prometer instalação.
 - Atualização do app Android é assistida: o menu verifica a release e abre a página para baixar o APK
   (instalação silenciosa no Android exige loja ou permissão especial — fora desta versão).
-- APK de debug é instalável para teste; para distribuição ampla, gerar release assinada com chave própria.
+- APK distribuído é **release assinada com chave própria estável** (secrets `ANDROID_KEYSTORE_*`);
+  APK debug do Actions tem assinatura efêmera e **não atualiza por cima** — só para teste.
 
 ## Compilar
 
@@ -112,3 +113,40 @@ inspiração de organização apenas, sem cópia de código, ícones, textos ou
 marca. Motor de navegação: Chromium via Android System WebView; isolamento
 de perfis: `androidx.webkit` (ProfileStore), do Android Open Source Project.
 Criador: Daniel (Munhrar). Código aberto e livre sob licença MIT.
+
+## v0.3.13 — assinatura estável e isolamento de verdade
+
+**Causa do erro ao instalar por cima (0.3.12):** o workflow gerava
+`assembleDebug` sem `signingConfig`; cada runner do GitHub Actions cria uma
+chave debug nova, então cada APK tinha assinatura diferente e o Android
+recusava a atualização (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`) — não era
+`versionCode` (12, crescente) nem `applicationId` (`com.orion.navegador`).
+
+**Correção:** `signingConfig` própria lida de variáveis de ambiente; o
+workflow decodifica o secret `ANDROID_KEYSTORE_BASE64` e gera
+`assembleRelease` assinado sempre com a mesma chave. Secrets a cadastrar
+**uma vez** em Settings → Secrets and variables → Actions:
+`ANDROID_KEYSTORE_BASE64` (arquivo `.jks` em base64),
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+A keystore nunca entra no repositório; guarde o arquivo e as senhas fora
+dele (perder a chave = nunca mais atualizar por cima). Sem os secrets, o
+workflow gera APK debug de teste e avisa no resumo — não distribuir.
+**Primeira versão assinada:** não atualiza sobre a 0.3.12 debug; desinstalar
+a antiga uma vez (apaga dados/logins do app) e instalar a nova. Daí em
+diante, atualiza por cima preservando tudo.
+
+Também nesta versão, itens pedidos pelo Daniel:
+- Atalhos padrão da página inicial removidos (Muse/Google/YouTube/GitHub/
+  WhatsApp/Wikipedia), inclusive na migração de quem já tinha; fica só o
+  **Orion Music** (identidade Orion) como atalho e no menu/painéis.
+- Botão **Cloudflare WARP** no menu e opção de abrir o WARP ao iniciar
+  (Configurações): WARP é VPN do sistema e roda no app oficial; o Orion
+  abre esse app, sem embutir nada.
+- Aba Muse identificada pelo **nome da IA no título** (Mirajane, Freya…),
+  coletado do título da página da conta.
+- **Isolamento de perfil reforçado:** `setProfile` é conferido depois de
+  aplicar; se o WebView não isolar, a aba de outro perfil/privada não
+  carrega no login compartilhado (aviso local em vez de herdar a conta).
+  Abrir Muse de novo no mesmo perfil oferece **perfil novo isolado**
+  (menu: "Nova conta Muse (perfil novo)"), que é como manter várias
+  contas Muse num navegador só.
