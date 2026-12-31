@@ -4,12 +4,12 @@ const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, dialog, Me
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
-const { Store, normalizeUrl } = require('./store');
+const { Store, normalizeUrl, duplicateProfileCleanup, isProfileEmpty } = require('./store');
 const { isTrackerUrl, parseExtensionId, detectStoreExtension, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard,
   isMuseUrl, chooseAvatarCandidate, AVATAR_PROBE_SCRIPT, computeLayout,
   chromeUserAgent, chromeClientHints, chromeMajor } = require('./lib');
 const { PANELS } = require('./panels');
-const { checkForUpdate, downloadUpdate, decideAutoUpdate, launchInstaller, CHECK_INTERVAL_MS, POSTPONE_MS } = require('./updater');
+const { checkForUpdate, downloadUpdate, verifyInstaller, installKind, decideAutoUpdate, launchInstaller, CHECK_INTERVAL_MS, POSTPONE_MS } = require('./updater');
 
 const ROOT = path.join(__dirname, '..', '..');
 const SIDEBAR_W = 76;
@@ -19,7 +19,8 @@ let win = null, store = null;
 const windows = new Set();
 let chromeH = 104, contentLeft = SIDEBAR_W, openPanelId = null, openDrawerId = null, updateInfo = null, findResult = null, findOpen = false;
 let drawerView = null;  // gaveta (favoritos/histórico/...) em view própria, ao lado da página
-let modalView = null;   // modal (perfil/grupo) em view própria NO TOPO de tudo
+let modalView = null;   // modal (perfil/grupo/menu) em view própria NO TOPO de tudo
+let modalKind = null;
 const views = new Map();       // tabId -> WebContentsView
 const panelViews = new Map();  // panelId -> WebContentsView (sob demanda)
 const configured = new Set();
@@ -57,8 +58,21 @@ function configureSession(profile) {
   if (configured.has(profile.id)) return;
   configured.add(profile.id);
   alignClientHints(ses);
-  ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
-  ses.setPermissionCheckHandler(() => false);
+  const askable = new Set(['media', 'geolocation', 'notifications', 'clipboard-read', 'display-capture']);
+  ses.setPermissionRequestHandler((wc, permission, cb, details) => {
+    if (!askable.has(permission)) return cb(false);
+    let origin = 'este site';
+    try { origin = new URL(details.requestingUrl || wc.getURL()).origin; } catch {}
+    const names = { media: 'câmera/microfone', geolocation: 'sua localização',
+      notifications: 'enviar notificações', 'clipboard-read': 'ler a área de transferência',
+      'display-capture': 'compartilhar a tela' };
+    dialog.showMessageBox(win, { type: 'question', title: 'Permissão do site',
+      message: origin + ' quer ' + (names[permission] || permission) + '.',
+      detail: 'Perfil: ' + profile.name + '. Permitir só desta vez?',
+      buttons: ['Permitir', 'Negar'], defaultId: 1, cancelId: 1 })
+      .then(r => cb(r.response === 0)).catch(() => cb(false));
+  });
+  ses.setPermissionCheckHandler((_wc, permission) => permission === 'clipboard-sanitized-write');
   // Bloqueio básico de rastreadores (lista embutida), desligável por perfil.
   ses.webRequest.onBeforeRequest((details, cb) => {
     const p = store.profile(profile.id);
@@ -85,8 +99,13 @@ function startDownload(profile, item) {
   store.addDownload({ id, profileId: profile.id, name, path: savePath, url: item.getURL(),
     total: item.getTotalBytes(), received: 0, state: 'progressing', at: Date.now() });
   pushState();
+  let lastPct = -1;
   item.on('updated', (_e, state) => {
-    store.updateDownload(id, { received: item.getReceivedBytes(), total: item.getTotalBytes(),
+    const total = item.getTotalBytes(), received = item.getReceivedBytes();
+    const pct = total ? Math.floor(received / total * 100) : 0;
+    if (state !== 'interrupted' && pct === lastPct) return; // sem gravar estado a cada chunk
+    lastPct = pct;
+    store.updateDownload(id, { received, total,
       state: state === 'interrupted' ? 'interrupted' : 'progressing' });
     pushState();
   });
@@ -124,13 +143,14 @@ function publicState() {
     zoom: tab ? tab.zoom || 1 : 1,
     isBookmarked: !!(tab && p.bookmarks.some(b => b.url === tab.url)),
     bookmarks: p.bookmarks, history: p.history.slice(0, 100),
-    downloads: store.state.downloads.slice(0, 50),
-    extensions: p.extensions, trackerBlocking: p.trackerBlocking,
+    downloads: store.state.downloads.slice(0, 50).map(({ path: _p, ...d }) => d),
+    extensions: p.extensions.map(({ path: _p, ...e }) => e), trackerBlocking: p.trackerBlocking,
     // Página de extensão da loja na aba ativa: permite instalar direto.
     storeExtension: (() => { const d = tab && detectStoreExtension(tab.url);
       return d ? { ...d, installed: p.extensions.some(e => e.id === d.id) } : null; })(),
     panels: PANELS.map(x => ({ id: x.id, name: x.name, icon: x.icon, kind: x.kind, note: x.note })),
     openPanelId, openDrawerId, findResult,
+    duplicateCleanup: duplicateProfileCleanup(store.state.profiles),
   };
 }
 function pushState() {
@@ -202,6 +222,9 @@ function setDrawer(name) {
         sandbox: true, contextIsolation: true, nodeIntegration: false,
       }});
       win.contentView.addChildView(drawerView);
+      drawerView.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      drawerView.webContents.on('will-navigate', (e, url) => {
+        if (!url.startsWith('file://')) e.preventDefault(); });
       drawerView.webContents.once('did-finish-load', pushState);
     }
     drawerView.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'),
@@ -215,7 +238,7 @@ function setDrawer(name) {
 // volta exatamente ao que era (página/painel/gaveta intactos).
 function closeModalView() {
   if (!modalView) return;
-  const view = modalView; modalView = null;
+  const view = modalView; modalView = null; modalKind = null;
   for (const w of windows) { try { w.contentView.removeChildView(view); } catch {} }
   try { view.webContents.close(); } catch { /* já fechada */ }
   layout(); scheduleLayout(); pushState();
@@ -223,12 +246,20 @@ function closeModalView() {
 }
 function openModalView(kind, params) {
   if (!win || win.isDestroyed()) return;
-  if (modalView && !modalView.webContents.isDestroyed()) { modalView.webContents.focus(); return; }
+  if (modalView && !modalView.webContents.isDestroyed()) {
+    if (modalKind === kind && kind === 'menu') { closeModalView(); return; } // alterna
+    if (modalKind === 'menu') closeModalView(); // menu dá lugar ao formulário
+    else { modalView.webContents.focus(); return; }
+  }
+  modalKind = kind;
   modalView = new WebContentsView({ webPreferences: {
     preload: path.join(__dirname, 'preload.js'),
     sandbox: true, contextIsolation: true, nodeIntegration: false,
   }});
   try { modalView.setBackgroundColor('#00000000'); } catch { /* fundo do CSS cobre */ }
+  modalView.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  modalView.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('file://')) e.preventDefault(); });
   win.contentView.addChildView(modalView);
   modalView.webContents.once('did-finish-load', () => {
     if (modalView && !modalView.webContents.isDestroyed()) modalView.webContents.focus();
@@ -245,10 +276,14 @@ function loadTabUrl(wc, profile, tab) {
         bookmarks: profile.bookmarks.slice(0, 12), history: profile.history.slice(0, 8) });
       wc.executeJavaScript(`window.__orionNewTab && window.__orionNewTab(${data})`).catch(() => {});
     }).catch(() => {});
-  } else wc.loadURL(tab.url).catch(() => {});
+  } else {
+    if (/^file:/i.test(tab.url)) allowFileNav.add(wc);
+    wc.loadURL(tab.url).catch(() => {}).finally(() => allowFileNav.delete(wc));
+  }
 }
 
 const avatarProbing = new Set();
+const allowFileNav = new WeakSet();
 // Coleta o avatar da assistente na página do Muse (só leitura do DOM da aba,
 // na sessão do perfil dela; nada é enviado para fora). Sem avatar, fica o favicon.
 function probeAvatar(tab) {
@@ -284,6 +319,8 @@ function ensureView(profile, tab) {
   const sync = () => {
     const url = wc.getURL();
     const isNewTab = url.startsWith('file://') && url.includes('newtab.html');
+    const isErrorPage = url.startsWith('file://') && url.includes('error.html');
+    if (isErrorPage) { pushState(); return; } // mantém a URL que falhou na aba
     const found = store.findTab(tab.id); if (!found) return;
     const patch = { url: isNewTab ? 'about:blank' : url, title: isNewTab ? 'Nova aba' : (wc.getTitle() || tab.title) };
     // Saiu do Muse: avatar não vale mais para esta aba. Mudou de site: favicon antigo sai.
@@ -301,6 +338,26 @@ function ensureView(profile, tab) {
   wc.on('page-title-updated', sync);
   wc.on('did-start-loading', pushState);
   wc.on('did-stop-loading', () => { pushState(); probeAvatar(tab); });
+  wc.on('did-finish-load', () => {
+    if (/newtab\.html/.test(wc.getURL())) {
+      const f = store.findTab(tab.id);
+      if (f) wc.executeJavaScript('window.__orionNewTab && window.__orionNewTab('
+        + JSON.stringify({ profile: f.profile.name, color: f.profile.color,
+          bookmarks: f.profile.bookmarks.slice(0, 12), history: f.profile.history.slice(0, 8) })
+        + ')').catch(() => {});
+    }
+  });
+  wc.on('did-fail-load', (_e, code, desc, validatedURL, isMainFrame) => {
+    if (!isMainFrame || code === -3) return; // -3 = navegação interrompida pelo usuário
+    const found = store.findTab(tab.id); if (!found) return;
+    const failed = validatedURL || found.tab.url;
+    if (/^file:/i.test(failed) && /newtab\.html|error\.html/.test(failed)) return;
+    store.updateTab(found.profile.id, tab.id, { url: failed });
+    wc.loadFile(path.join(__dirname, '..', 'renderer', 'error.html'),
+      { query: { url: failed, code: String(code), desc: String(desc || '') } }).catch(() => {});
+    pushState();
+  });
+  wc.on('render-process-gone', () => { discardView(tab.id); pushState(); });
   wc.on('page-favicon-updated', (_e, favicons) => {
     const found = store.findTab(tab.id); if (!found || !favicons || !favicons.length) return;
     if (found.tab.favicon !== favicons[0]) {
@@ -312,7 +369,17 @@ function ensureView(profile, tab) {
   wc.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) { const owner = (store.findTab(tab.id) || {}).profile || profile;
       const t = store.addTab(owner.id, url); activateTab(owner.id, t.id); }
+    else if (/^(mailto|tel):/i.test(url)) shell.openExternal(url).catch(() => {});
     return { action: 'deny' };
+  });
+  wc.on('will-navigate', (e, url) => {
+    // Site não navega a aba para arquivo local nem esquemas perigosos.
+    if (/^https?:/i.test(url) || url === 'about:blank') return;
+    // Arquivo local só quando a própria aba já é arquivo (aberto pelo usuário).
+    if (/^file:/i.test(url) && (/^file:/i.test(wc.getURL()) || allowFileNav.has(wc))) return;
+    if (/^file:/i.test(url) && /error\.html/.test(url)) return;
+    e.preventDefault();
+    if (/^(mailto|tel):/i.test(url)) shell.openExternal(url).catch(() => {});
   });
   wc.on('before-input-event', (_e, input) => {
     if (input.type !== 'keyDown') return;
@@ -323,9 +390,9 @@ function ensureView(profile, tab) {
     else if (mod && k === 'w') closeTab(tab.id);
     else if (mod && (k === 'l' || k === 'f' || k === 'd')) { win.webContents.focus(); win.webContents.send('ui:shortcut', k); }
     else if (k === 'escape' && findOpen) { _e.preventDefault(); win.webContents.focus(); win.webContents.send('ui:shortcut', 'escape'); }
-    else if (mod && (k === '=' || k === '+')) setZoom(profile.id, tab.id, (tab.zoom || 1) + 0.1);
-    else if (mod && k === '-') setZoom(profile.id, tab.id, (tab.zoom || 1) - 0.1);
-    else if (mod && k === '0') setZoom(profile.id, tab.id, 1);
+    else if (mod && (k === '=' || k === '+')) { const f = store.findTab(tab.id); if (f) setZoom(f.profile.id, tab.id, (f.tab.zoom || 1) + 0.1); }
+    else if (mod && k === '-') { const f = store.findTab(tab.id); if (f) setZoom(f.profile.id, tab.id, (f.tab.zoom || 1) - 0.1); }
+    else if (mod && k === '0') { const f = store.findTab(tab.id); if (f) setZoom(f.profile.id, tab.id, 1); }
   });
   wc.on('context-menu', (_e, params) => pageContextMenu((store.findTab(tab.id) || {}).profile || profile, tab, params));
   loadTabUrl(wc, profile, tab);
@@ -348,6 +415,14 @@ function activateTab(profileId, tabId) {
     found = store.findTab(p.activeTabId) || store.allTabs().find(x => x.profile.id === p.id);
   }
   if (!found) return;
+  if (found.tab.groupId) {
+    const g = found.profile.groups.find(x => x.id === found.tab.groupId);
+    if (g && g.collapsed) store.setGroupCollapsed(found.profile.id, g.id, false);
+  }
+  findResult = null;
+  const prev = globalActiveTab();
+  if (prev && prev.tab.id !== found.tab.id)
+    store.updateTab(prev.profile.id, prev.tab.id, { lastActiveAt: Date.now() });
   store.setActiveTab(found.profile.id, found.tab.id);
   store.updateTab(found.profile.id, found.tab.id, { lastActiveAt: Date.now() });
   ensureView(found.profile, found.tab);
@@ -378,7 +453,7 @@ function sweepDormant() {
   const now = Date.now();
   const active = globalActiveTab();
   for (const { tab } of store.allTabs())
-    if (views.has(tab.id) && !tab.pinned && shouldDiscard(tab, active ? active.tab.id : null, now, DORMANT_MS))
+    if (views.has(tab.id) && !tab.pinned && !views.get(tab.id).webContents.isCurrentlyAudible() && shouldDiscard(tab, active ? active.tab.id : null, now, DORMANT_MS))
       discardView(tab.id);
   // Avatar do Muse pode trocar ao mudar de conversa: reconfere as abas do Muse abertas.
   for (const { tab } of store.allTabs()) if (views.has(tab.id)) probeAvatar(tab);
@@ -420,7 +495,10 @@ function openPanel(panelId) {
   if (!panel) return;
   openPanelId = openPanelId === panelId ? null : panelId;
   if (openPanelId && !panelViews.has(panelId)) {
-    applyChromeIdentity(session.fromPartition('persist:painel-' + panelId));
+    const panelSes = session.fromPartition('persist:painel-' + panelId);
+    applyChromeIdentity(panelSes);
+    panelSes.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
+    panelSes.setPermissionCheckHandler(() => false);
     const view = new WebContentsView({ webPreferences: {
       partition: 'persist:painel-' + panelId, sandbox: true, contextIsolation: true, nodeIntegration: false,
     }});
@@ -428,8 +506,15 @@ function openPanel(panelId) {
     win.contentView.addChildView(view);
     try { view.webContents.setUserAgent(CHROME_UA); } catch { /* sessão já cobre */ }
     view.webContents.on('will-navigate', (e, url) => {
+      const fromOffline = /panel-offline\.html/.test(view.webContents.getURL());
+      if (url.startsWith('orion-panel://') && !fromOffline) { e.preventDefault(); return; }
       if (url.startsWith('orion-panel://retry')) { e.preventDefault(); loadPanelUrl(panel, view); }
       else if (url.startsWith('orion-panel://open-app')) { e.preventDefault(); tryOpenMerlin(); setTimeout(() => loadPanelUrl(panel, view), 2500); }
+      else if (panel.url && url.startsWith(panel.url)) return; // dentro do serviço local
+      else if (/^file:/i.test(url) && /panel-(offline|reserved)\.html/.test(url)) return;
+      else { e.preventDefault();
+        if (/^https?:/i.test(url)) { const p = globalActiveTab().profile;
+          const t = store.addTab(p.id, url); activateTab(p.id, t.id); } }
     });
     view.webContents.on('did-fail-load', (_e, code, _desc, validatedURL, isMainFrame) => {
       if (isMainFrame && code !== -3 && /^https?:/.test(validatedURL || '')) showPanelOffline(panel, view);
@@ -452,8 +537,10 @@ function openPanel(panelId) {
 
 // --- Extensões (loja) ---
 async function installExtensionFromBuffer(profile, buffer, source) {
+  if (!buffer || buffer.length > 200 * 1048576) throw new Error('pacote de extensão grande demais');
   const tmp = path.join(app.getPath('userData'), 'extensoes', profile.id, 'tmp-' + Date.now());
-  extractZip(buffer, tmp);
+  try { extractZip(buffer, tmp); }
+  catch (e) { fs.rmSync(tmp, { recursive: true, force: true }); throw e; }
   // manifest pode estar numa subpasta única
   let dir = tmp;
   if (!fs.existsSync(path.join(dir, 'manifest.json'))) {
@@ -467,17 +554,27 @@ async function installExtensionFromBuffer(profile, buffer, source) {
   const name = String(manifest.name || 'Extensão').replace(/__MSG_[^_]+__/g, '').trim() || 'Extensão';
   const id = (source.id && /^[a-p]{32}$/.test(source.id)) ? source.id
     : 'local' + Math.random().toString(36).slice(2, 12);
-  const finalDir = path.join(app.getPath('userData'), 'extensoes', profile.id, id);
-  fs.rmSync(finalDir, { recursive: true, force: true });
+  // Pasta nova a cada instalação: a antiga só sai depois que a nova carrega.
+  const finalDir = path.join(app.getPath('userData'), 'extensoes', profile.id,
+    id + '-' + Date.now().toString(36));
   fs.mkdirSync(path.dirname(finalDir), { recursive: true });
   fs.renameSync(dir, finalDir);
   if (tmp !== dir) fs.rmSync(tmp, { recursive: true, force: true });
   const ext = { id, name, version: String(manifest.version || ''), path: finalDir, source: source.kind };
   configureSession(profile);
   const ses = session.fromPartition(partitionOf(profile.id));
-  try { await loadExtensionInto(ses, ext); }
-  catch (e) { throw new Error('extensão instalada, mas o motor não conseguiu carregá-la: ' + e.message); }
+  const previous = profile.extensions.find(e => e.id === id);
+  try {
+    if (previous && ses.removeExtension) await ses.removeExtension(id).catch(() => {});
+    await loadExtensionInto(ses, ext);
+  } catch (e) {
+    fs.rmSync(finalDir, { recursive: true, force: true });
+    if (previous) await loadExtensionInto(ses, previous).catch(() => {});
+    throw new Error('o motor não conseguiu carregar esta extensão: ' + e.message);
+  }
   store.addExtension(profile.id, ext);
+  if (previous && previous.path !== finalDir)
+    fs.rmSync(previous.path, { recursive: true, force: true });
   return ext;
 }
 
@@ -487,7 +584,7 @@ async function installExtensionFromStore(profile, input) {
   const url = 'https://clients2.google.com/service/update2/crx?response=redirect'
     + '&prodversion=' + chromeMajor(process.versions.chrome) + '.0.0.0&acceptformat=crx2,crx3'
     + '&x=' + encodeURIComponent('id=' + id + '&installsource=ondemand&uc');
-  const res = await fetch(url, { headers: { 'User-Agent': CHROME_UA } });
+  const res = await fetch(url, { headers: { 'User-Agent': CHROME_UA }, signal: AbortSignal.timeout(60000) });
   if (!res.ok) throw new Error('a Chrome Web Store recusou o download (HTTP ' + res.status + ')');
   const buffer = Buffer.from(await res.arrayBuffer());
   if (buffer.length < 100) throw new Error('download vazio — confira o ID/URL da extensão');
@@ -496,51 +593,93 @@ async function installExtensionFromStore(profile, input) {
 
 
 // --- Atualização silenciosa ---
-let downloadedInstaller = null;
+let downloadedInstaller = null; // { version, path, sha256 } — amarrado à versão
+let updateCycleRunning = false;
 const updatesDir = () => path.join(app.getPath('userData'), 'updates');
-async function runUpdateCycle(manual) {
+const currentInstallKind = () => installKind({ platform: process.platform,
+  exePath: process.execPath, appImagePath: process.env.APPIMAGE || null });
+// Resultado da instalação anterior: se a versão esperada não virou a atual,
+// marca falha (24h) em vez de entrar em loop de prompt/re-download.
+function consumeUpdateResult() {
   try {
-    const info = await checkForUpdate(app.getVersion());
+    const file = path.join(updatesDir(), 'resultado.json');
+    if (!fs.existsSync(file)) return;
+    const r = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.rmSync(file, { force: true });
+    if (r && r.version && r.version !== app.getVersion() && !r.ok)
+      store.setUpdate({ failedVersion: String(r.version), failedAt: Date.now() });
+  } catch { /* sem resultado legível */ }
+}
+async function runUpdateCycle(manual) {
+  if (updateCycleRunning) return updateInfo;
+  updateCycleRunning = true;
+  try {
+    consumeUpdateResult();
+    const info = await checkForUpdate(app.getVersion(), null, process.platform, currentInstallKind());
     updateInfo = info; buildMenu(); pushState();
+    if (!info.available) return updateInfo;
     const u = store.state.update;
-    let decision = decideAutoUpdate({ available: info.available, latest: info.latest, autoUpdate: u.autoUpdate,
-      downloaded: !!downloadedInstaller, postponedUntil: u.postponedUntil, failedVersion: u.failedVersion,
-      failedAt: u.failedAt, busyDownload: store.state.downloads.some(d => d.state === 'progressing'),
+    const decide = downloaded => decideAutoUpdate({ available: true, latest: info.latest,
+      autoUpdate: u.autoUpdate, downloaded, postponedUntil: u.postponedUntil,
+      failedVersion: u.failedVersion, failedAt: u.failedAt,
+      busyDownload: store.state.downloads.some(d => d.state === 'progressing'),
       now: Date.now(), manual: !!manual });
+    // Reaproveita instalador já baixado (mesma versão + hash confere).
+    if (!downloadedInstaller || downloadedInstaller.version !== info.latest) {
+      const cached = info.asset && path.join(updatesDir(), path.basename(info.asset.name));
+      downloadedInstaller = cached && await verifyInstaller(cached, info.asset.sha256)
+        ? { version: info.latest, path: cached, sha256: info.asset.sha256 } : null;
+    } else if (!await verifyInstaller(downloadedInstaller.path, downloadedInstaller.sha256)) {
+      downloadedInstaller = null; // antivírus apagou/corrompeu: baixa de novo
+    }
+    let decision = decide(!!downloadedInstaller);
     if (decision.action === 'download') {
       updateInfo = { ...info, state: 'downloading', percent: 0 }; pushState();
-      downloadedInstaller = await downloadUpdate(info, updatesDir(), null,
+      const file = await downloadUpdate(info, updatesDir(), null,
         pct => { updateInfo = { ...updateInfo, percent: pct }; pushState(); });
+      downloadedInstaller = { version: info.latest, path: file, sha256: info.asset.sha256 };
       updateInfo = { ...info, state: 'ready' }; buildMenu(); pushState();
-      decision = decideAutoUpdate({ available: true, latest: info.latest, autoUpdate: u.autoUpdate,
-        downloaded: true, postponedUntil: u.postponedUntil, failedVersion: u.failedVersion, failedAt: u.failedAt,
-        busyDownload: store.state.downloads.some(d => d.state === 'progressing'), now: Date.now(), manual: !!manual });
+      decision = decide(true);
     }
     if (decision.action === 'install') await promptAndInstall(info);
+    else if (downloadedInstaller) { updateInfo = { ...info, state: 'ready' }; buildMenu(); pushState(); }
     return updateInfo;
   } catch (e) {
     updateInfo = { ...(updateInfo || {}), state: 'error', reason: String(e && e.message || e) };
-    if (updateInfo.latest) store.setUpdate({ failedVersion: updateInfo.latest, failedAt: Date.now() });
+    // Erro transitório (rede, release ainda subindo) NÃO bloqueia por 24h.
+    if (!e.transient && updateInfo.latest)
+      store.setUpdate({ failedVersion: updateInfo.latest, failedAt: Date.now() });
     buildMenu(); pushState();
     return updateInfo;
-  }
+  } finally { updateCycleRunning = false; }
 }
 async function promptAndInstall(info) {
-  if (!downloadedInstaller) return runUpdateCycle(true);
+  if (!downloadedInstaller || downloadedInstaller.version !== info.latest)
+    return runUpdateCycle(true);
+  if (!win || win.isDestroyed()) return updateInfo;
+  const assisted = process.platform === 'linux' && !process.env.APPIMAGE;
   const r = await dialog.showMessageBox(win, {
     type: 'info', title: 'Atualização do Orion Navegador',
     message: 'A versão ' + info.latest + ' está pronta.',
-    detail: 'O Orion vai fechar, instalar em silêncio e reabrir. Perfis, logins e dados são preservados.',
+    detail: assisted
+      ? 'O instalador (.deb) vai abrir para você concluir com a senha do sistema. Perfis, logins e dados são preservados.'
+      : 'O Orion vai fechar, instalar em silêncio e reabrir. Perfis, logins e dados são preservados.',
     buttons: ['Atualizar agora', 'Adiar 1 hora'], defaultId: 0, cancelId: 1,
   });
   if (r.response === 1) { store.setUpdate({ postponedUntil: Date.now() + POSTPONE_MS }); pushState(); return updateInfo; }
-  updateInfo = { ...info, state: 'installing' }; pushState();
-  const ok = launchInstaller({ platform: process.platform, installer: downloadedInstaller,
-    exePath: process.execPath, pid: process.pid, appImagePath: process.env.APPIMAGE || null });
-  if (!ok) { // .deb/macOS: abre o instalador para instalação assistida
-    shell.openPath(downloadedInstaller);
+  if (assisted) {
+    await shell.openPath(downloadedInstaller.path);
     updateInfo = { ...info, state: 'ready', reason: 'instalador aberto para concluir manualmente' };
     pushState(); return updateInfo;
+  }
+  updateInfo = { ...info, state: 'installing' }; pushState();
+  const ok = await launchInstaller({ platform: process.platform, installer: downloadedInstaller.path,
+    exePath: process.execPath, pid: process.pid, appImagePath: process.env.APPIMAGE || null,
+    version: info.latest });
+  if (!ok) {
+    store.setUpdate({ failedVersion: info.latest, failedAt: Date.now() });
+    updateInfo = { ...info, state: 'error', reason: 'não consegui iniciar o instalador' };
+    buildMenu(); pushState(); return updateInfo;
   }
   setTimeout(() => app.quit(), 400);
   return updateInfo;
@@ -563,12 +702,12 @@ async function openFileDialog() {
       { name: 'Todos os arquivos', extensions: ['*'] }] });
   if (r.canceled || !r.filePaths[0]) return;
   const { profile } = globalActiveTab();
-  const t = store.addTab(profile.id, 'file://' + r.filePaths[0].replace(/\\/g, '/'));
+  const t = store.addTab(profile.id, require('url').pathToFileURL(r.filePaths[0]).href);
   activateTab(profile.id, t.id);
 }
 async function saveCurrentPage() {
   const { tab } = globalActiveTab();
-  const r = await dialog.showSaveDialog(win, { defaultPath: (tab.title || 'pagina') + '.html' });
+  const r = await dialog.showSaveDialog(win, { defaultPath: String(tab.title || 'pagina').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120) + '.html' });
   if (!r.canceled && r.filePath) activeView().webContents.savePage(r.filePath, 'HTMLComplete').catch(() => {});
 }
 function showShortcuts() {
@@ -598,8 +737,8 @@ function pageContextMenu(profile, tab, params) {
   ];
   if (params.linkURL) {
     items.push(
-      { label: 'Abrir link em nova aba', click: () => { const t = store.addTab(profile.id, params.linkURL); activateTab(profile.id, t.id); } },
-      profileSubmenu('Abrir link em outro perfil', p => { const t = store.addTab(p.id, params.linkURL); activateTab(p.id, t.id); }),
+      { label: 'Abrir link em nova aba', enabled: /^https?:/i.test(params.linkURL || ''), click: () => { const t = store.addTab(profile.id, params.linkURL); activateTab(profile.id, t.id); } },
+      profileSubmenu('Abrir link em outro perfil', p => { if (!/^https?:/i.test(params.linkURL || '')) return; const t = store.addTab(p.id, params.linkURL); activateTab(p.id, t.id); }),
       { label: 'Copiar endereço do link', click: () => clipboard.writeText(params.linkURL) },
       { type: 'separator' });
   }
@@ -609,7 +748,7 @@ function pageContextMenu(profile, tab, params) {
     { type: 'separator' });
   items.push(
     { label: 'Salvar página…', click: async () => {
-        const r = await dialog.showSaveDialog(win, { defaultPath: (tab.title || 'pagina') + '.html' });
+        const r = await dialog.showSaveDialog(win, { defaultPath: String(tab.title || 'pagina').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120) + '.html' });
         if (!r.canceled && r.filePath && wc) wc.savePage(r.filePath, 'HTMLComplete').catch(() => {});
       } },
     { label: 'Imprimir…', click: () => wc && wc.print() },
@@ -675,16 +814,46 @@ function groupContextMenu(groupId) {
         const next = store.allTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id); } },
   ]).popup({ window: win });
 }
+function openProfileModal(p, action) {
+  openModalView('profile', p ? { id: p.id, name: p.name, color: p.color,
+    count: store.state.profiles.length, action: action === 'delete' ? 'delete' : 'edit' } : {});
+}
 function profileContextMenu(profileId) {
   const p = store.profile(profileId); if (!p) return;
+  const only = store.state.profiles.length <= 1;
   Menu.buildFromTemplate([
     { label: 'Usar perfil ' + p.name, click: () => activateTab(p.id, p.activeTabId) },
     { label: 'Nova aba neste perfil', click: () => { const t = store.addTab(p.id); activateTab(p.id, t.id); } },
+    { type: 'separator' },
+    { label: 'Editar perfil…', click: () => openProfileModal(p, 'edit') },
+    { label: only ? 'Excluir perfil (mantenha um perfil)' : 'Excluir perfil…',
+      enabled: !only, click: () => openProfileModal(p, 'delete') },
     { type: 'separator' },
     { label: 'Bloquear rastreadores', type: 'checkbox', checked: p.trackerBlocking,
       click: item => { store.setTrackerBlocking(p.id, item.checked); pushState(); } },
     { label: 'Limpar histórico deste perfil', click: () => { store.clearHistory(p.id); pushState(); } },
   ]).popup({ window: win });
+}
+async function deleteProfileFully(pid) {
+  const p = store.profile(pid);
+  if (!p || store.state.profiles.length <= 1) return false;
+  for (const t of p.tabs) discardView(t.id);
+  store.deleteProfile(pid);
+  try {
+    const ses = session.fromPartition(partitionOf(pid));
+    await ses.clearStorageData(); await ses.clearCache();
+    fs.rmSync(path.join(app.getPath('userData'), 'Partitions', 'perfil-' + pid), { recursive: true, force: true });
+    fs.rmSync(path.join(app.getPath('userData'), 'extensoes', pid), { recursive: true, force: true });
+  } catch { /* já limpo */ }
+  configured.delete(pid);
+  return true;
+}
+// Login de verdade? Cookies da partição. Sem cookies = sem login salvo.
+async function profileHasLogin(pid) {
+  try {
+    const cookies = await session.fromPartition(partitionOf(pid)).cookies.get({});
+    return cookies.length > 0;
+  } catch { return true; } // na dúvida, não apaga
 }
 function openExtensionStore() {
   const p = globalActiveTab().profile;
@@ -704,8 +873,7 @@ function buildMenu() {
     { label: 'Arquivo', submenu: [
       { label: 'Nova aba (perfil da aba atual)', accelerator: 'CmdOrCtrl+T', click: () => { const p = globalActiveTab().profile; const t = store.addTab(p.id); activateTab(p.id, t.id); } },
       profileSubmenu('Nova aba em outro perfil', p => { const t = store.addTab(p.id); activateTab(p.id, t.id); }),
-      { label: 'Nova janela', accelerator: 'CmdOrCtrl+N', click: () => createWindow() },
-      { label: 'Novo perfil (sem limite)', click: () => { const p = store.addProfile('Novo perfil'); activateTab(p.id, p.activeTabId); } },
+      { label: 'Novo perfil (sem limite)', click: () => openProfileModal(null) },
       { label: 'Extensões…', click: () => setDrawer('extensions') },
       { type: 'separator' },
       { label: 'Abrir arquivo…', accelerator: 'CmdOrCtrl+O', click: () => openFileDialog() },
@@ -743,9 +911,13 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-const validSender = e => [...windows].some(w => !w.isDestroyed() && e.sender === w.webContents)
-  || !!(drawerView && !drawerView.webContents.isDestroyed() && e.sender === drawerView.webContents)
-  || !!(modalView && !modalView.webContents.isDestroyed() && e.sender === modalView.webContents);
+const validSender = e => {
+  const known = [...windows].some(w => !w.isDestroyed() && e.sender === w.webContents)
+    || !!(drawerView && !drawerView.webContents.isDestroyed() && e.sender === drawerView.webContents)
+    || !!(modalView && !modalView.webContents.isDestroyed() && e.sender === modalView.webContents);
+  const url = (e.senderFrame && e.senderFrame.url) || '';
+  return known && /^file:\/\/.*index\.html/.test(url);
+};
 const str = (v, max) => typeof v === 'string' ? v.slice(0, max) : '';
 
 function registerIpc() {
@@ -758,19 +930,31 @@ function registerIpc() {
     chromeH = Math.min(600, Math.max(60, Number(height) || 104));
     contentLeft = Math.min(420, Math.max(SIDEBAR_W, Number(left) || SIDEBAR_W));
     layout(); return publicState(); });
-  on('profile:add', ({ name, color }) => { const p = store.addProfile(str(name, 40) || 'Novo perfil', str(color, 7)); activateTab(p.id, p.activeTabId); return publicState(); });
+  on('profile:name-check', ({ name, id }) => store.profileNameCheck(str(name, 40) || 'Perfil', str(id, 64) || null));
+  const profileAddRequests = new Map();
+  on('profile:add', ({ name, color, requestId }) => {
+    const rid = str(requestId, 64);
+    if (rid && profileAddRequests.has(rid)) return publicState(); // clique duplo/Enter repetido
+    const p = store.addProfile(str(name, 40) || 'Novo perfil', str(color, 7));
+    if (rid) { profileAddRequests.set(rid, p.id);
+      if (profileAddRequests.size > 50) profileAddRequests.delete(profileAddRequests.keys().next().value); }
+    activateTab(p.id, p.activeTabId); return publicState(); });
+  on('profile:cleanup-duplicates', async () => {
+    // Revalida na hora: só sai duplicado vazio E sem login; com dados fica.
+    let removed = 0;
+    for (const group of duplicateProfileCleanup(store.state.profiles))
+      for (const pid of group.removeIds) {
+        const p = store.profile(pid);
+        if (p && isProfileEmpty(p) && !(await profileHasLogin(pid))
+            && await deleteProfileFully(pid)) removed++;
+      }
+    const next = store.allTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id);
+    pushState();
+    return { ...publicState(), removedDuplicates: removed };
+  });
   on('profile:rename', ({ id, name, color }) => { store.renameProfile(str(id, 64), str(name, 40), str(color, 7)); pushState(); return publicState(); });
   on('profile:delete', async ({ id }) => {
-    const pid = str(id, 64); const p = store.profile(pid); if (!p) return publicState();
-    for (const t of p.tabs) discardView(t.id);
-    store.deleteProfile(pid);
-    try {
-      const ses = session.fromPartition(partitionOf(pid));
-      await ses.clearStorageData(); await ses.clearCache();
-      fs.rmSync(path.join(app.getPath('userData'), 'Partitions', 'perfil-' + pid), { recursive: true, force: true });
-      fs.rmSync(path.join(app.getPath('userData'), 'extensoes', pid), { recursive: true, force: true });
-    } catch { /* já limpo */ }
-    configured.delete(pid);
+    await deleteProfileFully(str(id, 64));
     const next = store.allTabs()[0]; if (next) activateTab(next.profile.id, next.tab.id);
     return publicState();
   });
@@ -810,9 +994,10 @@ function registerIpc() {
     pushState(); return publicState();
   });
   on('bookmark:remove', ({ url }) => { store.removeBookmark(globalActiveTab().profile.id, str(url, 4096)); pushState(); return publicState(); });
-  on('bookmark:open', ({ url }) => { const p = globalActiveTab().profile; const t = store.addTab(p.id, str(url, 4096)); activateTab(p.id, t.id); return publicState(); });
+  on('bookmark:open', ({ url }) => { const u = str(url, 4096); if (!/^https?:/i.test(u)) return publicState(); const p = globalActiveTab().profile; const t = store.addTab(p.id, u); activateTab(p.id, t.id); return publicState(); });
   on('history:clear', () => { store.clearHistory(globalActiveTab().profile.id); pushState(); return publicState(); });
-  on('download:open', ({ id }) => { const d = store.state.downloads.find(x => x.id === str(id, 64)); if (d) shell.openPath(d.path); return publicState(); });
+  on('download:open', ({ id }) => { const d = store.state.downloads.find(x => x.id === str(id, 64));
+    if (d && d.path && fs.existsSync(d.path)) shell.openPath(d.path); return publicState(); });
   on('download:folder', ({ id }) => { const d = store.state.downloads.find(x => x.id === str(id, 64)); if (d) shell.showItemInFolder(d.path); return publicState(); });
   on('download:cancel', ({ id }) => { const item = downloadItems.get(str(id, 64)); if (item) item.cancel(); return publicState(); });
   on('download:clear', () => { store.clearDownloads(); pushState(); return publicState(); });
@@ -842,7 +1027,11 @@ function registerIpc() {
     const ext = p.extensions.find(e => e.id === id);
     const ses = session.fromPartition(partitionOf(p.id));
     try { if (ses.removeExtension) await ses.removeExtension(id); } catch { /* já removida */ }
-    if (ext) fs.rmSync(ext.path, { recursive: true, force: true });
+    if (ext) {
+      const base = path.resolve(app.getPath('userData'), 'extensoes');
+      const target = path.resolve(ext.path);
+      if (target.startsWith(base + path.sep)) fs.rmSync(target, { recursive: true, force: true });
+    }
     store.removeExtension(p.id, id);
     pushState(); return publicState();
   });
@@ -875,9 +1064,9 @@ function registerIpc() {
     store.reorderTab(null, str(tabId, 64), str(targetTabId, 64));
     pushState(); return publicState(); });
   on('ui:vertical-tabs', ({ on: enabled }) => { store.setVerticalTabs(!!enabled); buildMenu(); pushState(); return publicState(); });
-  on('ui:open-profile-modal', ({ id }) => {
+  on('ui:open-profile-modal', ({ id, action }) => {
     const p = id ? store.profile(str(id, 64)) : null;
-    openModalView('profile', p ? { id: p.id, name: p.name, color: p.color } : {});
+    openProfileModal(p, action === 'delete' ? 'delete' : 'edit');
     return publicState(); });
   on('ui:open-group-modal', ({ groupId, tabId }) => {
     const f = groupId ? store.findGroup(str(groupId, 64)) : null;
@@ -885,6 +1074,9 @@ function registerIpc() {
       : { tabId: str(tabId, 64) });
     return publicState(); });
   on('ui:close-modal', () => { closeModalView(); return publicState(); });
+  on('ui:open-menu', ({ kind }) => {
+    openModalView('menu', { kind: ['file', 'help', 'main'].includes(kind) ? kind : 'main' });
+    return publicState(); });
   on('menu:tab', ({ tabId }) => { tabContextMenu(str(tabId, 64)); return publicState(); });
   on('menu:group', ({ groupId }) => { groupContextMenu(str(groupId, 64)); return publicState(); });
   on('menu:profile', ({ id }) => { profileContextMenu(str(id, 64)); return publicState(); });
@@ -942,12 +1134,36 @@ async function runSmoke() {
       && mb.x === 0 && mb.y === 0 && mb.width === cw && mb.height === ch && !modalView;
     const layoutOk = tb.x + tb.width === cw;
     const uaOk = /Chrome\/\d+\.0\.0\.0/.test(ua) && !/Electron|Orion/.test(ua);
+    // Fluxos principais clicando de verdade: menu Arquivo (view no topo),
+    // gaveta de extensões, painel reservado e busca na página.
+    openModalView('menu', { kind: 'file' });
+    await wait(700);
+    const menuInfo = modalView ? await modalView.webContents.executeJavaScript(
+      "({ itens: document.querySelectorAll('#main-menu .menu-item').length,"
+      + " visivel: !document.getElementById('main-menu').hidden })") : { itens: 0, visivel: false };
+    const menuOk = menuInfo.visivel && menuInfo.itens >= 8;
+    closeModalView(); await wait(150);
+    setDrawer('extensions'); await wait(700);
+    const drawerOk = !!drawerView && !drawerView.webContents.isDestroyed()
+      && drawerView.getBounds().width > 200;
+    setDrawer(null);
+    openPanel('pdf'); await wait(500);
+    const panelOk = openPanelId === 'pdf';
+    openPanel('pdf');
+    const findOk = await win.webContents.executeJavaScript(
+      "document.getElementById('find-close').click();"
+      + " document.getElementById('find-row').hidden");
+    layout(); await wait(150);
     console.log('ORION_SMOKE_OK perfis=' + store.state.profiles.length
       + ' paineis=' + PANELS.map(x => x.id).join(',')
       + ' modal=' + (modalOk ? 'ok' : 'FALHOU ' + JSON.stringify({ info, mb, cw, ch }))
       + ' layout=' + (layoutOk ? 'ok' : 'FALHOU ' + JSON.stringify({ tb, cw }))
       + ' ua=' + (uaOk ? 'ok' : 'FALHOU ' + ua)
-      + ' cabecalho=' + (headOk ? 'ok' : 'FALHOU ' + JSON.stringify(head)));
+      + ' cabecalho=' + (headOk ? 'ok' : 'FALHOU ' + JSON.stringify(head))
+      + ' menu=' + (menuOk ? 'ok' : 'FALHOU ' + JSON.stringify(menuInfo))
+      + ' gaveta=' + (drawerOk ? 'ok' : 'FALHOU')
+      + ' painel=' + (panelOk ? 'ok' : 'FALHOU')
+      + ' busca=' + (findOk ? 'ok' : 'FALHOU'));
   } catch (e) {
     console.log('ORION_SMOKE_FALHOU ' + String(e && e.message || e));
   }
@@ -955,16 +1171,22 @@ async function runSmoke() {
 }
 
 function createWindow() {
+  const existing = [...windows].find(w => !w.isDestroyed());
+  if (existing) { if (existing.isMinimized()) existing.restore(); existing.focus(); return existing; }
   if (!store) store = new Store(path.join(app.getPath('userData'), 'estado.json'));
   const w = new BrowserWindow({
     width: 1280, height: 820, minWidth: 760, minHeight: 480,
     title: 'Orion Navegador',
     icon: path.join(ROOT, 'brand', 'orion-navegador-icon-512.png'),
-    backgroundColor: '#171221',
+    backgroundColor: '#171221', autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   windows.add(w); win = w;
-  w.setMenuBarVisibility(true);
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  w.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('file://')) e.preventDefault();
+  });
+  w.setMenuBarVisibility(false); // Arquivo/Ajuda ficam só no cabeçalho Orion
   buildMenu();
   w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   w.on('resize', () => { if (win === w) { layout(); scheduleLayout(); } });
@@ -975,13 +1197,30 @@ function createWindow() {
   w.webContents.once('did-finish-load', () => {
     const active = globalActiveTab();
     activateTab(active.profile.id, active.tab.id);
-    setInterval(sweepDormant, 60 * 1000);
-    runUpdateCycle(false);
-    setInterval(() => runUpdateCycle(false), CHECK_INTERVAL_MS);
+    if (!createWindow.timersStarted) {
+      createWindow.timersStarted = true;
+      setInterval(sweepDormant, 60 * 1000);
+      runUpdateCycle(false);
+      setInterval(() => runUpdateCycle(false), CHECK_INTERVAL_MS);
+    }
     if (process.env.ORION_SMOKE) runSmoke();
   });
 }
 
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', () => {
+  const w = [...windows].find(x => !x.isDestroyed());
+  if (w) { if (w.isMinimized()) w.restore(); w.focus(); }
+});
+app.on('certificate-error', (e, _wc, url, _error, _cert, cb) => {
+  e.preventDefault();
+  dialog.showMessageBox(win, { type: 'warning', title: 'Certificado inválido',
+    message: 'O certificado de ' + url + ' não é confiável.',
+    detail: 'Continuar pode expor senhas e dados. Só continue se você conhece este site.',
+    buttons: ['Voltar (seguro)', 'Continuar mesmo assim'], defaultId: 0, cancelId: 0 })
+    .then(r => cb(r.response === 1)).catch(() => cb(false));
+});
+app.on('before-quit', () => { try { if (store) store.save(); } catch {} });
 app.whenReady().then(async () => {
   // Widevine (castLabs ECS): aguarda o CDM quando a API existir; sem ela, segue normal.
   try { if (electron.components && electron.components.whenReady) await electron.components.whenReady(); } catch { /* sem CDM */ }
@@ -989,5 +1228,8 @@ app.whenReady().then(async () => {
 });
 app.on('window-all-closed', () => app.quit());
 app.on('web-contents-created', (_e, contents) => {
-  contents.on('will-navigate', (e, url) => { if (!/^(https?|about|data|file):/i.test(url)) e.preventDefault(); });
+  contents.on('will-navigate', (e, url) => {
+    if (/^(https?|about|file|orion-panel):/i.test(url)) return;
+    e.preventDefault();
+  });
 });

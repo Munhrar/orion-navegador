@@ -47,8 +47,9 @@ function isTrackerUrl(url) {
 // Extrai o ID (32 letras a-p) de uma URL da Chrome Web Store ou do ID puro.
 function parseExtensionId(input) {
   const s = String(input || '').trim();
-  const m = s.match(/[a-p]{32}/);
-  return m ? m[0] : null;
+  if (/^[a-p]{32}$/.test(s)) return s;
+  const d = detectStoreExtension(s);
+  return d ? d.id : null;
 }
 
 const WEBSTORE_URL = 'https://chromewebstore.google.com/';
@@ -130,6 +131,8 @@ function extractZip(buffer, destDir) {
   }
   if (eocd < 0) throw new Error('arquivo não é um zip/.crx válido');
   const count = buf.readUInt16LE(eocd + 10);
+  if (count > 10000) throw new Error('pacote com arquivos demais');
+  let totalOut = 0;
   let off = buf.readUInt32LE(eocd + 16);
   const dest = path.resolve(destDir);
   fs.mkdirSync(dest, { recursive: true });
@@ -151,11 +154,15 @@ function extractZip(buffer, destDir) {
     const lNameLen = buf.readUInt16LE(localOff + 26);
     const lExtraLen = buf.readUInt16LE(localOff + 28);
     const dataStart = localOff + 30 + lNameLen + lExtraLen;
+    if (dataStart + compSize > buf.length) throw new Error('zip corrompido');
     const comp = buf.subarray(dataStart, dataStart + compSize);
     let data;
     if (method === 0) data = comp;
     else if (method === 8) data = zlib.inflateRawSync(comp);
     else throw new Error('método de compressão não suportado: ' + method);
+    totalOut += data.length;
+    if (data.length > 200 * 1048576 || totalOut > 400 * 1048576)
+      throw new Error('pacote grande demais ao descompactar');
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, data);
     files++;
@@ -166,7 +173,9 @@ function extractZip(buffer, destDir) {
 
 // Nome de arquivo único numa pasta (download sem sobrescrever).
 function uniqueFileName(dir, name, exists) {
-  const safe = String(name || 'download').replace(/[\\/:*?"<>|]/g, '_').slice(0, 180) || 'download';
+  let safe = String(name || 'download').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+    .replace(/[. ]+$/, '').slice(0, 180).replace(/[. ]+$/, '') || 'download';
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(safe) || /^\.+$/.test(safe)) safe = '_' + safe;
   const ext = path.extname(safe);
   const base = ext ? safe.slice(0, -ext.length) : safe;
   let candidate = safe;

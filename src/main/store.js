@@ -20,6 +20,40 @@ function makeGroup(name, color) {
   return { id: newId(), name: String(name || 'Grupo').slice(0, 40),
     color: /^#[0-9a-f]{6}$/i.test(color || '') ? color : COLORS[1], collapsed: false };
 }
+// Nome de perfil único: criar/renomear nunca gera outro "2" igual.
+// Numérico avança na sequência (2 -> 3 -> 4, "Muse 2" -> "Muse 3");
+// nome comum ganha sufixo ("Novo perfil" -> "Novo perfil (2)").
+// Perfis antigos já duplicados NÃO são renomeados/apagados aqui.
+function cleanProfileName(name) {
+  return String(name || 'Perfil').trim().replace(/\s+/g, ' ').slice(0, 40).trim() || 'Perfil';
+}
+function profileNameKey(name) { return cleanProfileName(name).toLocaleLowerCase('pt-BR'); }
+function uniqueProfileName(name, profiles, excludeId) {
+  const desired = cleanProfileName(name);
+  const taken = new Set((profiles || [])
+    .filter(p => p && p.id !== excludeId)
+    .map(p => profileNameKey(p.name)));
+  if (!taken.has(profileNameKey(desired))) return desired;
+  let base = desired, separator = ' (', suffix = ')', next = 2;
+  const parenthesized = desired.match(/^(.*?)\s*\((\d{1,9})\)$/);
+  const trailing = desired.match(/^(.*\S)\s+(\d{1,9})$/);
+  if (parenthesized) {
+    base = parenthesized[1].trim() || 'Perfil';
+    next = Number(parenthesized[2]) + 1;
+  } else if (/^\d{1,9}$/.test(desired)) {
+    base = ''; separator = ''; suffix = '';
+    next = Number(desired) + 1;
+  } else if (trailing) {
+    base = trailing[1].trim(); separator = ' '; suffix = '';
+    next = Number(trailing[2]) + 1;
+  }
+  for (;;) {
+    const tail = separator + next + suffix;
+    const candidate = (base.slice(0, Math.max(0, 40 - tail.length)).trimEnd() + tail).trim();
+    if (!taken.has(profileNameKey(candidate))) return candidate;
+    next++;
+  }
+}
 function makeProfile(name, color) {
   const id = newId();
   const tab = makeTab(HOME, id);
@@ -40,21 +74,24 @@ function defaultState() {
 function sanitize(state) {
   if (!state || !Array.isArray(state.profiles) || !state.profiles.length) return defaultState();
   const seen = new Set();
-  state.profiles = state.profiles.filter(p => p && p.id && !seen.has(p.id) && seen.add(p.id));
+  state.profiles = state.profiles.filter(p => p && /^[a-zA-Z0-9_-]{1,64}$/.test(String(p.id || ''))
+    && !seen.has(p.id) && seen.add(p.id));
+  if (!state.profiles.length) return defaultState();
+  const seenTabs = new Set();
   for (const p of state.profiles) {
     p.name = String(p.name || 'Perfil').slice(0, 40);
     if (!/^#[0-9a-f]{6}$/i.test(p.color || '')) p.color = COLORS[0];
     if (!Array.isArray(p.tabs)) p.tabs = [];
-    p.tabs = p.tabs.filter(t => t && t.id).map(t => ({
+    p.tabs = p.tabs.filter(t => t && t.id && !seenTabs.has(String(t.id)) && seenTabs.add(String(t.id))).map(t => ({
       id: String(t.id), profileId: p.id, // dono é o perfil onde a aba está guardada
-      url: String(t.url || HOME).slice(0, 4096), title: String(t.title || 'Nova aba').slice(0, 200),
+      url: /^(https?:|file:)/i.test(String(t.url || '')) || t.url === HOME ? String(t.url).slice(0, 4096) : HOME, title: String(t.title || 'Nova aba').slice(0, 200),
       zoom: Math.min(3, Math.max(0.25, Number(t.zoom) || 1)), lastActiveAt: Number(t.lastActiveAt) || Date.now(), pinned: !!t.pinned,
       groupId: t.groupId ? String(t.groupId).slice(0, 64) : null,
       favicon: sanitizeIconUrl(t.favicon), icon: sanitizeIconUrl(t.icon),
     }));
     const list = (v, max) => Array.isArray(v) ? v.slice(0, max) : [];
-    p.bookmarks = list(p.bookmarks, 2000).filter(b => b && b.url).map(b => ({ url: String(b.url).slice(0,4096), title: String(b.title||b.url).slice(0,200), at: Number(b.at)||0 }));
-    p.history = list(p.history, 1000).filter(h => h && h.url).map(h => ({ url: String(h.url).slice(0,4096), title: String(h.title||h.url).slice(0,200), at: Number(h.at)||0 }));
+    p.bookmarks = list(p.bookmarks, 2000).filter(b => b && /^https?:/i.test(String(b.url || ''))).map(b => ({ url: String(b.url).slice(0,4096), title: String(b.title||b.url).slice(0,200), at: Number(b.at)||0 }));
+    p.history = list(p.history, 1000).filter(h => h && /^https?:/i.test(String(h.url || ''))).map(h => ({ url: String(h.url).slice(0,4096), title: String(h.title||h.url).slice(0,200), at: Number(h.at)||0 }));
     p.extensions = list(p.extensions, 100).filter(e => e && e.id && e.path).map(e => ({ id:String(e.id).slice(0,64), name:String(e.name||e.id).slice(0,120), version:String(e.version||'').slice(0,30), path:String(e.path).slice(0,1024), source:String(e.source||'local').slice(0,30) }));
     p.trackerBlocking = p.trackerBlocking !== false;
     const gseen = new Set();
@@ -78,7 +115,16 @@ function sanitize(state) {
   const order = (Array.isArray(state.tabOrder) ? state.tabOrder : []).filter(id => idSet.has(id));
   for (const id of allIds) if (!order.includes(id)) order.push(id);
   state.tabOrder = [...new Set(order)];
-  state.downloads = Array.isArray(state.downloads) ? state.downloads.slice(0, 200).filter(d => d && d.id) : [];
+  state.downloads = (Array.isArray(state.downloads) ? state.downloads : []).slice(0, 200)
+    .filter(d => d && d.id).map(d => ({ id: String(d.id).slice(0, 64),
+      profileId: String(d.profileId || '').slice(0, 64), name: String(d.name || 'download').slice(0, 200),
+      path: String(d.path || '').slice(0, 1024), url: String(d.url || '').slice(0, 4096),
+      total: Number(d.total) || 0, received: Number(d.received) || 0,
+      // Download "em andamento" ao abrir = o app fechou no meio: interrompido,
+      // senão ele bloqueava a atualização silenciosa para sempre.
+      state: d.state === 'progressing' ? 'interrupted'
+        : ['completed', 'cancelled', 'interrupted'].includes(d.state) ? d.state : 'interrupted',
+      at: Number(d.at) || 0 }));
   const u = state.update && typeof state.update === 'object' ? state.update : {};
   state.update = { autoUpdate: u.autoUpdate !== false, postponedUntil: Number(u.postponedUntil)||0,
     failedVersion: String(u.failedVersion||'').slice(0,30), failedAt: Number(u.failedAt)||0 };
@@ -88,16 +134,49 @@ function sanitize(state) {
   return state;
 }
 
+// Perfil "vazio" pelo estado: sem favoritos/histórico/extensões e só aba
+// em branco. Login (cookies) é conferido no main antes de limpar.
+function isProfileEmpty(p) {
+  return p && !(p.bookmarks || []).length && !(p.history || []).length
+    && !(p.extensions || []).length
+    && (p.tabs || []).every(t => !t.url || t.url === HOME);
+}
+// Grupos de nome repetido: mantém o primeiro COM dados (ou o primeiro) e
+// marca só os vazios extras como limpáveis. Com dados nunca entra na lista.
+function duplicateProfileCleanup(profiles) {
+  const groups = new Map();
+  for (const p of profiles || []) {
+    const key = profileNameKey(p.name);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(p);
+  }
+  const out = [];
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const keep = group.find(p => !isProfileEmpty(p)) || group[0];
+    const remove = group.filter(p => p !== keep && isProfileEmpty(p));
+    if (remove.length) out.push({ name: keep.name, keepId: keep.id,
+      removeIds: remove.map(p => p.id) });
+  }
+  return out;
+}
+
 class Store {
   constructor(file) {
     this.file = file;
     this.state = defaultState();
-    try { this.state = sanitize(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { /* primeiro uso */ }
+    try { this.state = sanitize(JSON.parse(fs.readFileSync(file, 'utf8'))); }
+    catch {
+      try { if (fs.existsSync(file) && fs.statSync(file).size > 0)
+        fs.copyFileSync(file, file + '.corrompido-' + Date.now()); } catch { /* sem backup */ }
+    }
   }
   save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2));
+    const tmp = this.file + '.tmp-' + process.pid;
+    const fd = fs.openSync(tmp, 'w');
+    try { fs.writeSync(fd, JSON.stringify(this.state, null, 2)); fs.fsyncSync(fd); }
+    finally { fs.closeSync(fd); }
     fs.renameSync(tmp, this.file); // atômico: nunca corrompe o estado
   }
   profile(id) { return this.state.profiles.find(p => p.id === id) || null; }
@@ -125,9 +204,16 @@ class Store {
     for (const p of this.state.profiles) p.tabs.sort((a, b) => (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0));
   }
   activeProfile() { return this.profile(this.state.activeProfileId); }
+  // Conferência para o formulário avisar antes de salvar.
+  profileNameCheck(name, excludeId) {
+    const desired = cleanProfileName(name);
+    const suggested = uniqueProfileName(desired, this.state.profiles, excludeId || null);
+    return { name: desired, suggested, duplicate: suggested !== desired };
+  }
   // Perfis ILIMITADOS: nenhum teto aqui, de propósito.
   addProfile(name, color) {
-    const p = makeProfile(name, color || COLORS[this.state.profiles.length % COLORS.length]);
+    const p = makeProfile(uniqueProfileName(name, this.state.profiles),
+      color || COLORS[this.state.profiles.length % COLORS.length]);
     this.state.profiles.push(p);
     this.state.tabOrder.push(p.tabs[0].id);
     this.state.activeProfileId = p.id;
@@ -136,18 +222,16 @@ class Store {
   }
   renameProfile(id, name, color) {
     const p = this.profile(id); if (!p) return null;
-    if (name) p.name = String(name).slice(0, 40);
+    if (name) p.name = uniqueProfileName(name, this.state.profiles, p.id);
     if (/^#[0-9a-f]{6}$/i.test(color || '')) p.color = color;
     this.save(); return p;
   }
   deleteProfile(id) {
+    // Sempre manter ao menos um perfil: o último não pode ser excluído.
+    if (this.state.profiles.length <= 1) return null;
     const i = this.state.profiles.findIndex(p => p.id === id);
     if (i < 0) return null;
     const [removed] = this.state.profiles.splice(i, 1);
-    if (!this.state.profiles.length) {
-      const np = makeProfile('Principal', COLORS[0]);
-      this.state.profiles.push(np); this.state.tabOrder = [np.tabs[0].id];
-    }
     if (this.state.activeProfileId === id) {
       const withTab = this.allTabs()[0];
       this.state.activeProfileId = withTab ? withTab.profile.id : this.state.profiles[0].id;
@@ -216,6 +300,7 @@ class Store {
     const p=this.profile(profileId); if(!p) return [];
     const removed=p.tabs.filter(t=>t.id!==tabId && !t.pinned);
     p.tabs=p.tabs.filter(t=>t.id===tabId || t.pinned);
+    p.groups=p.groups.filter(g=>p.tabs.some(t=>t.groupId===g.id));
     if(!p.tabs.some(t=>t.id===p.activeTabId)) p.activeTabId=tabId;
     this._pruneOrder();
     this.save(); return removed;
@@ -338,9 +423,14 @@ class Store {
 function normalizeUrl(input) {
   const s = String(input || '').trim();
   if (!s) return HOME;
-  if (/^(https?|about|data):/i.test(s)) return s;
+  if (/^https?:/i.test(s)) return s;
+  if (s === 'about:blank') return s;
+  if (!/\s/.test(s) && /^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:\d+)?(\/\S*)?$/i.test(s))
+    return 'http://' + s;
   if (!/\s/.test(s) && /^[^\s]+\.[^\s]{2,}(\/\S*)?$/.test(s)) return 'https://' + s;
   return 'https://duckduckgo.com/?q=' + encodeURIComponent(s);
 }
 
-module.exports = { Store, defaultState, sanitize, makeProfile, makeTab, makeGroup, normalizeUrl, COLORS, HOME };
+module.exports = { Store, defaultState, sanitize, makeProfile, makeTab, makeGroup, normalizeUrl,
+  isProfileEmpty, duplicateProfileCleanup,
+  cleanProfileName, uniqueProfileName, COLORS, HOME };
