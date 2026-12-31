@@ -1,8 +1,15 @@
 {
+  "author": {
+    "email": "Munhrar@users.noreply.github.com",
+    "name": "Munhrar"
+  },
   "build": {
     "appId": "com.orion.navegador",
     "directories": {
       "output": "release"
+    },
+    "electronDownload": {
+      "mirror": "https://github.com/castlabs/electron-releases/releases/download/"
     },
     "files": [
       "src/**/*",
@@ -20,17 +27,24 @@
       ]
     },
     "msi": {
-      "artifactName": "OrionNavegador-Setup-${version}.${ext}"
+      "artifactName": "OrionNavegador-Setup-${version}.${ext}",
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": false,
+      "shortcutName": "Orion Navegador"
     },
     "nsis": {
       "allowToChangeInstallationDirectory": true,
       "artifactName": "OrionNavegador-Setup-${version}.${ext}",
-      "oneClick": false,
-      "perMachine": false,
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
-      "shortcutName": "Orion Navegador",
-      "runAfterFinish": false
+      "include": "build/installer.nsh",
+      "oneClick": false,
+      "perMachine": false,
+      "runAfterFinish": false,
+      "shortcutName": "Orion Navegador"
     },
     "productName": "Orion Navegador",
     "win": {
@@ -39,9 +53,6 @@
         "nsis",
         "msi"
       ]
-    },
-    "electronDownload": {
-      "mirror": "https://github.com/castlabs/electron-releases/releases/download/"
     }
   },
   "description": "Navegador com perfis ilimitados e isolados, projetos Orion integrados como painéis leves.",
@@ -60,9 +71,5 @@
     "start": "electron .",
     "test": "node scripts/test-store.mjs"
   },
-  "version": "0.3.6",
-  "author": {
-    "name": "Munhrar",
-    "email": "Munhrar@users.noreply.github.com"
-  }
+  "version": "0.3.7"
 }

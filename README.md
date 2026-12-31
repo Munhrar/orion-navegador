@@ -28,6 +28,7 @@ npm start
   - **Merlin Driver** — abre o painel web local (`127.0.0.1:8973`, app do Merlin precisa estar aberto e pede o token dele).
   - **Orion PDF Edit** e **Criador de Currículos** — espaço reservado (sem código neste workspace).
   - Fora por decisão do Daniel: Orion Player/vídeo e Orion Email (em produção com a Freya) — nem reservados.
+- **Fechar/excluir perfil nunca trava**: limpeza de sessão com prazo, modal fecha antes da limpeza, Esc fecha o modal sempre e modal que não aparece é removido sozinho.
 - **Menu … (três pontinhos)** em pt-BR como nos outros navegadores (um caminho só por função; menu nativo escondido, só atalhos; barra lateral só com painéis Orion), contexto da página (voltar, recarregar, salvar, copiar link, abrir em nova aba/outro perfil), da aba e do perfil. Foco visível, teclado e alvos de toque ≥ 40px.
 - **Atualização silenciosa** (padrão Merlin): verificação automática a cada 30 min e pelo menu, download em segundo plano com conferência de tamanho e **SHA-256**, aviso antes de fechar com opção **adiar 1 hora**, instalação silenciosa (`.exe` NSIS `/S`, `.msi` `/qn`, AppImage substituído no lugar) **preservando perfis, logins e dados**, reabertura automática. Falha de instalação adia nova tentativa automática por 24h (manual continua no menu). Fonte: GitHub Releases — repositório configurado num único lugar, `REPO` em `src/main/updater.js` (hoje `Munhrar/orion-navegador`, ainda não publicado; até lá a verificação informa "sem release publicada"). `.deb`/macOS: instalador é aberto para conclusão assistida.
 - **Widevine/DRM**: dependência trocada para o **castLabs Electron for Content Security** (`v45.5.0+wvcus`, via GitHub — não está no registro npm), com chamada protegida a `components.whenReady()`. A conta EVS do Daniel já existe para a assinatura de produção no build Windows. Neste ambiente o binário ECS não foi executado; o smoke test rodou com Electron comum. Validar Netflix/streaming no PC do Daniel após `npm install`.
@@ -63,10 +64,20 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 - Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
 - Android em `android/` (adiantado a pedido do Daniel): perfis ilimitados, minSdk 21, matriz de compatibilidade em `android/README.md`; APK pelo workflow Build Android. Sem gerenciador de senhas (Fase 2) e sem sincronização (pelo meio do próprio usuário) ainda.
 - Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
+## Novidades da v0.3.7
+
+- **Menu … organizado por categorias**: Guias e janelas · Perfil (novo perfil, reabrir perfil, nova guia em perfil, novo grupo de abas) · Página (favoritar, zoom, imprimir, traduzir, captura, localizar, salvar) · Ferramentas (favoritos, histórico, downloads, extensões, abrir arquivo, excluir dados) · Configurações · Ajuda — sem item solto nem duplicado.
+- **Cabeçalho compacto e limpo**: perfis e abas na mesma linha, barra de endereços logo abaixo (sem o espaço vazio), sem logo/nome Orion na barra (já está na barra de título), sem botões + Perfil/Grupo e só o **…** ao lado do endereço (favoritar/zoom dentro do menu).
+- **Painéis Orion menores e só com ícone** (44×44, mais para cima, lateral de 56px; nome no title/leitor de tela).
+- **Fechar/excluir perfil nunca trava a tela**: limpeza com prazo, modal fecha antes e Esc sempre destrava.
+- **Atualização silenciosa MSI corrigida**: caminho com espaço entre aspas; instala sem abrir a ajuda do Windows Installer.
+- **Atalho único na área de trabalho**: MSI e NSIS no mesmo escopo (por usuário) e mesmo nome, sobrescrevendo o mesmo atalho; duplicado antigo (público × usuário) é removido na instalação NSIS e ao abrir o app.
+
 ## Novidades da v0.3.6
 
 - **× do perfil fecha o perfil** (sai da barra, preserva login/dados, reabre em Arquivo/Configurações > Perfis); excluir é opção separada no botão direito do perfil, com confirmação.
 - **Configurações em tela cheia** com menu lateral estilo referência (Perfis, Privacidade, Aparência, Navegador padrão, Início/página inicial/nova guia, Downloads, Acessibilidade, Sistema, Extensões, Sobre) e **Ao inicializar**: nova guia, abas da sessão anterior ou sites personalizados.
+- **Fechar/excluir perfil nunca trava**: limpeza com prazo, modal fecha antes, Esc sempre fecha e modal invisível é removido sozinho.
 - **Menu … (três pontinhos)** no lugar de Arquivo/Ajuda/☰: nova guia/janela/janela privativa, zoom, favoritos, histórico, grupos de guias, downloads, extensões, excluir dados de navegação, imprimir, traduzir, tela dividida, captura de tela, localizar na página, mais ferramentas, configurações, ajuda e comentários e fechar o Orion — sem duplicar com a barra lateral.
 
 ## Novidades da v0.3.5
