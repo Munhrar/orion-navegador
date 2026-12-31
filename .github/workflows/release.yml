@@ -1,0 +1,172 @@
+name: Lançar versão (Windows + Linux)
+
+# Lançamento em 1 clique, padrão Merlin Driver:
+# Actions > "Lançar versão (Windows + Linux)" > Run workflow.
+# Testes são portão; builds Windows/Linux em paralelo; release automática
+# com notas curtas do README. Publicar release manualmente também dispara.
+
+"on":
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da release (opcional; vazio = v<versão do package.json>)"
+        required: false
+        type: string
+      publicar:
+        description: "Criar/atualizar a release e anexar os instaladores"
+        required: false
+        type: boolean
+        default: true
+      rascunho:
+        description: "Criar a release como rascunho"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+jobs:
+  testes:
+    name: Testes
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.versao.outputs.version }}
+      tag: ${{ steps.versao.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - name: Determinar versão e tag
+        id: versao
+        shell: bash
+        env:
+          TAG_EVENTO: ${{ github.event.release.tag_name }}
+          TAG_INPUT: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          tag="${TAG_EVENTO:-${TAG_INPUT:-v$version}}"
+          if [[ "$tag" != "v$version" ]]; then
+            echo "::error::A tag $tag não bate com a versão $version do package.json."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - run: npm ci --ignore-scripts
+      - run: npm test
+
+  build-windows:
+    name: Build Windows (.exe e .msi)
+    needs: testes
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - name: Gerar instaladores Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm run dist -- --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Conferir instaladores
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.testes.outputs.version }}
+        run: |
+          foreach ($ext in @('exe', 'msi')) {
+            $f = "release/OrionNavegador-Setup-$env:VERSION.$ext"
+            if (-not (Test-Path $f)) { throw "Instalador não gerado: $f" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orion-navegador-windows
+          path: |
+            release/OrionNavegador-Setup-*.exe
+            release/OrionNavegador-Setup-*.msi
+          if-no-files-found: error
+          retention-days: 30
+
+  build-linux:
+    name: Build Linux (AppImage e .deb)
+    needs: testes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm run dist:linux -- --publish never
+      - name: Conferir instaladores
+        shell: bash
+        env:
+          VERSION: ${{ needs.testes.outputs.version }}
+        run: |
+          test -f "release/OrionNavegador-$VERSION.AppImage"
+          test -f "release/OrionNavegador-$VERSION.deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orion-navegador-linux
+          path: |
+            release/OrionNavegador-*.AppImage
+            release/OrionNavegador-*.deb
+          if-no-files-found: error
+          retention-days: 30
+
+  publicar:
+    name: Publicar release com os 4 instaladores
+    needs: [testes, build-windows, build-linux]
+    if: ${{ github.event_name == 'release' || inputs.publicar }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - uses: actions/download-artifact@v4
+        with:
+          path: instaladores
+          merge-multiple: true
+      - name: Criar ou atualizar a release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.testes.outputs.tag }}
+          VERSION: ${{ needs.testes.outputs.version }}
+          RASCUNHO: ${{ inputs.rascunho }}
+        run: |
+          set -euo pipefail
+          node scripts/release-notes.mjs "$VERSION" > notas.md
+          ls -lh instaladores/
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" instaladores/* --clobber
+          else
+            extra=""
+            if [[ "$RASCUNHO" == "true" ]]; then extra="--draft"; fi
+            gh release create "$TAG" instaladores/* --title "Orion Navegador $VERSION" --notes-file notas.md $extra
+          fi
