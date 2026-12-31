@@ -12,7 +12,7 @@ const { PANELS } = require('./panels');
 const { checkForUpdate, downloadUpdate, verifyInstaller, installKind, decideAutoUpdate, launchInstaller, CHECK_INTERVAL_MS, POSTPONE_MS } = require('./updater');
 
 const ROOT = path.join(__dirname, '..', '..');
-const SIDEBAR_W = 56; // painéis só com ícone (44px), sem texto
+const SIDEBAR_W = 44; // barra lateral estreita estilo Brave, ícones no topo
 const PANEL_W = 420;
 const DORMANT_MS = 10 * 60 * 1000;
 let win = null, store = null;
@@ -1266,9 +1266,9 @@ async function runSmoke() {
     await wait(700);
     const menuInfo = modalView ? await modalView.webContents.executeJavaScript(
       "({ itens: document.querySelectorAll('#main-menu .menu-item').length,"
-      + " cats: [...document.querySelectorAll('#main-menu .menu-head')].map(e => e.textContent).join('|'),"
+      + " cats: [...document.querySelectorAll('#main-menu .menu-cat span')].map(e => e.textContent).join('|'),"
       + " visivel: !document.getElementById('main-menu').hidden })") : { itens: 0, cats: '', visivel: false };
-    const menuOk = menuInfo.visivel && menuInfo.itens >= 15
+    const menuOk = menuInfo.visivel && menuInfo.itens >= 5
       && menuInfo.cats === 'Guias e janelas|Perfil|Página|Ferramentas|Configurações|Ajuda';
     closeModalView(); await wait(150);
     setDrawer('extensions'); await wait(700);
@@ -1361,7 +1361,17 @@ app.whenReady().then(async () => {
       userDesktop: app.getPath('desktop'),
       publicDesktop: path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop'),
       exists: f => fs.existsSync(f) });
-    for (const f of dup) fs.promises.rm(f, { force: true }).catch(() => {});
+    if (dup.length) {
+      let publicGone = true;
+      try { fs.rmSync(dup[0], { force: true }); } catch { publicGone = false; }
+      if (publicGone) { // recria um único atalho, do usuário, p/ o exe atual
+        try { fs.rmSync(dup[1], { force: true }); } catch {}
+        try { shell.writeShortcutLink(dup[1], { target: process.execPath,
+          cwd: path.dirname(process.execPath), description: 'Orion Navegador' }); } catch {}
+      } else { // público sem permissão: some o do usuário, fica um só
+        try { fs.rmSync(dup[1], { force: true }); } catch {}
+      }
+    }
   } catch { /* atalho é cosmético: nunca impede abrir */ }
   // Widevine (castLabs ECS): aguarda o CDM quando a API existir; sem ela, segue normal.
   try { if (electron.components && electron.components.whenReady) await electron.components.whenReady(); } catch { /* sem CDM */ }

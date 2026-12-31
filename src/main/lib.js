@@ -318,7 +318,10 @@ function duplicateDesktopShortcuts({ platform, exePath, userDesktop, publicDeskt
   if (user.toLowerCase() === pub.toLowerCase()) return [];
   const has = typeof exists === 'function' ? exists : () => false;
   if (!has(user) || !has(pub)) return [];
-  return /^.:\\Program Files/i.test(String(exePath || '')) ? [user] : [pub];
+  // Os dois: remove os dois e o app recria um só (do usuário, apontando
+  // para o exe atual) — manter o "certo" pelo caminho não resolvia quando
+  // a instalação antiga e a nova coexistiam.
+  return [pub, user];
 }
 
 module.exports = { duplicateDesktopShortcuts, computeLayout, chromeUserAgent, chromeClientHints, chromeMajor, sanitizeIconUrl, isMuseUrl, chooseAvatarCandidate, pickTabIcon, AVATAR_PROBE_SCRIPT, TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, detectStoreExtension, storeBanner, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };
