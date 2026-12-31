@@ -495,28 +495,33 @@ check('cabeçalho: perfis, abas em largura toda e endereço em linhas separadas'
   const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
   assert.ok(main.includes("cabecalho=' + (headOk"), 'smoke confere o cabeçalho');
 });
-check('menus Arquivo e Ajuda visíveis no cabeçalho, só itens que funcionam', () => {
+check('menu … no cabeçalho (sem Arquivo/Ajuda), só itens que funcionam', () => {
   const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
   const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
   const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
   const preload = fs.readFileSync(new URL('../src/main/preload.js', import.meta.url), 'utf8');
   const prof = html.slice(html.indexOf('id="profiles-row"'), html.indexOf('id="tabs-row"'));
-  assert.ok(prof.includes('id="file-menu-btn"') && prof.includes('>Arquivo</button>'), 'botão Arquivo no cabeçalho');
-  assert.ok(prof.includes('id="help-menu-btn"') && prof.includes('>Ajuda</button>'), 'botão Ajuda no cabeçalho');
-  for (const label of ['Nova aba (perfil da aba atual)', 'Abrir arquivo…',
-    'Salvar página…', 'Imprimir…', 'Sair'])
-    assert.ok(app.includes(label), 'Arquivo: ' + label);
-  for (const label of ['Sobre o Orion Navegador (v', 'Verificar atualizações', 'Atualizar agora',
-    'Atalhos de teclado', 'Relatar um problema…'])
-    assert.ok(app.includes(label), 'Ajuda: ' + label);
-  for (const ch of ['app:open-file', 'app:save-page', 'app:quit', 'app:shortcuts', 'app:report-problem'])
+  assert.ok(!html.includes('file-menu-btn') && !html.includes('help-menu-btn'),
+    'sem botões Arquivo/Ajuda no cabeçalho');
+  assert.ok(html.includes('id="main-menu-btn"') && html.includes('>…</button>'),
+    'botão … (três pontinhos) no cabeçalho');
+  for (const label of ['Nova guia', 'Nova janela', 'Nova janela privativa', '★ Favoritos',
+    '🕘 Histórico', 'Grupos de guias', '⬇ Downloads', '🧩 Extensões',
+    'Excluir dados de navegação', 'Imprimir…', 'Traduzir esta página', 'Tela dividida',
+    'Captura de tela', 'Localizar na página', 'Mais ferramentas', '⚙ Configurações',
+    'Ajuda e comentários', 'Fechar o Orion', 'Abrir arquivo…', 'Salvar página…'])
+    assert.ok(app.includes(label), 'menu …: ' + label);
+  assert.ok(!app.includes("item('Senhas'"), 'sem Senhas: ainda não há gerenciador');
+  for (const ch of ['app:open-file', 'app:save-page', 'app:quit', 'app:shortcuts', 'app:report-problem',
+    'app:new-window', 'app:new-private-window', 'app:clear-data', 'app:translate',
+    'app:split', 'app:screenshot', 'app:find'])
     assert.ok(main.includes("on('" + ch + "'"), 'IPC real: ' + ch);
-  for (const fn of ['openFile', 'savePage', 'quit', 'shortcuts', 'reportProblem'])
+  for (const fn of ['openFile', 'savePage', 'quit', 'shortcuts', 'reportProblem', 'newWindow', 'newPrivateWindow', 'clearBrowsingData', 'translatePage', 'splitTab', 'screenshot', 'openFind'])
     assert.ok(preload.includes(fn), 'ponte: ' + fn);
-  assert.ok(app.includes("toggleMenu('file')") && app.includes("toggleMenu('help')")
-    && app.includes("toggleMenu('main')"), '☰ continua funcionando');
+  assert.ok(app.includes("toggleMenu('main')"), '… abre o menu');
+  assert.ok(!html.includes('id="toolbar"'), 'sem duplicar favoritos/histórico/downloads/extensões/config na lateral');
   assert.ok(main.includes('setMenuBarVisibility(false)'),
-    'menu nativo escondido: Arquivo/Ajuda só no cabeçalho');
+    'menu nativo escondido: só o … no cabeçalho');
 });
 check('extensões num lugar só: sem botão Loja, gaveta com todas as opções', () => {
   const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
@@ -526,7 +531,7 @@ check('extensões num lugar só: sem botão Loja, gaveta com todas as opções',
   assert.ok(!html.includes('id="store-btn"'), 'sem botão Loja na barra');
   assert.ok(!app.includes("$('store-btn')"), 'sem handler do botão Loja');
   assert.ok(!css.includes('#store-btn'), 'sem CSS do botão Loja');
-  assert.ok(html.includes('data-drawer="extensions"'), 'Extensões na barra lateral');
+  assert.ok(!html.includes('data-drawer='), 'gavetas só pelo menu …, sem duplicar na lateral');
   // Gaveta reúne todas as opções
   for (const label of ['🛒 Abrir a Chrome Web Store', 'Instalar esta extensão',
     'URL ou ID da extensão na Chrome Web Store', 'Arquivo .crx/.zip', 'Remover',
@@ -538,9 +543,9 @@ check('extensões num lugar só: sem botão Loja, gaveta com todas as opções',
   assert.ok(app.includes('window.orion.installExtensionFile()'), 'arquivo .crx/.zip');
   assert.ok(app.includes('window.orion.removeExtension(x.id)'), 'listar/remover');
   // Menus apontam para a mesma gaveta, sem caminho duplicado para a loja
-  assert.equal((app.match(/item\('🧩 Extensões', openDrawer\('extensions'\)\)/g) || []).length, 0,
-    'Extensões só na barra lateral, sem repetir nos menus');
-  assert.ok(!app.includes("item('🛒 Loja de extensões'"), 'sem item Loja no menu Arquivo');
+  assert.equal((app.match(/item\('🧩 Extensões', openDrawer\('extensions'\)\)/g) || []).length, 1,
+    'Extensões uma vez só, no menu …');
+  assert.ok(!app.includes("item('🛒 Loja de extensões'"), 'sem item Loja duplicado');
   assert.ok(main.includes("{ label: 'Extensões…', click: () => setDrawer('extensions') }"),
     'menu nativo Arquivo abre a mesma gaveta');
   assert.ok(!main.includes("label: 'Loja de extensões…'"), 'sem item Loja no menu nativo');
@@ -594,7 +599,7 @@ check('nome de perfil único: criar/renomear numera, antigos duplicados renomeia
   assert.ok(main.includes("on('profile:name-check'"), 'IPC de conferência');
   assert.ok(preload.includes('checkProfileName'), 'ponte de conferência');
 });
-check('× em aba e perfil: excluir perfil confirma, preserva outros e mantém um', () => {
+check('× em aba fecha aba; × em perfil FECHA perfil; excluir é separado e confirma', () => {
   const dir4 = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-test4-'));
   const file4 = path.join(dir4, 'estado.json');
   const d = new Store(file4); // Principal (único)
@@ -616,6 +621,18 @@ check('× em aba e perfil: excluir perfil confirma, preserva outros e mantém um
   assert.equal(d.deleteProfile(tres.id).id, tres.id);
   assert.equal(d.deleteProfile(principal.id), null, 'de novo: manter um perfil');
   assert.equal(d.state.profiles.length, 1);
+  // Fechar != excluir: sai da barra, dados ficam, reabre depois
+  const fechado = d.addProfile('Fechável');
+  d.addHistory(fechado.id, 'https://exemplo.com/', 'Exemplo');
+  d.setActiveProfile(fechado.id);
+  assert.equal(d.closeProfile(fechado.id).id, fechado.id);
+  assert.equal(d.profile(fechado.id).open, false, 'fechado fora da barra');
+  assert.ok(!d.openTabs().some(x => x.profile.id === fechado.id), 'abas do fechado somem da barra');
+  assert.equal(d.profile(fechado.id).history.length, 1, 'dados preservados ao fechar');
+  assert.notEqual(d.activeProfile().id, fechado.id, 'ativo troca ao fechar o ativo');
+  assert.equal(d.reopenProfile(fechado.id).open, true, 'reabre depois');
+  assert.ok(d.openTabs().some(x => x.profile.id === fechado.id), 'abas voltam ao reabrir');
+  assert.equal(new Store(file4).profile(fechado.id).open, true, 'aberto/fechado persiste');
   fs.rmSync(dir4, { recursive: true, force: true });
   // Interface: × visível na aba e no perfil, sem confundir os dois
   const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
@@ -627,11 +644,14 @@ check('× em aba e perfil: excluir perfil confirma, preserva outros e mantém um
   assert.ok(app.includes("close.title = 'Fechar aba'"), '× da aba fecha a aba');
   assert.ok(app.includes('window.orion.closeTab(t.id)'), '× da aba chama fechar aba');
   assert.ok(app.includes("el('span', 'profile-close', '×')"), '× visível em cada perfil');
-  assert.ok(app.includes("'Excluir perfil ' + p.name"), '× do perfil nomeia o perfil');
-  assert.ok(app.includes("window.orion.openProfileModal(p.id, 'delete')"),
-    '× do perfil abre confirmação de exclusão');
-  assert.ok(app.includes('O × exclui este perfil (não é fechar aba)'),
-    'não confunde excluir perfil com fechar aba');
+  assert.ok(app.includes("'Fechar perfil ' + p.name"), '× do perfil fecha o perfil');
+  assert.ok(app.includes('window.orion.closeProfile(p.id)'), '× do perfil chama fechar, não excluir');
+  assert.ok(!app.includes("closeProfile.onclick = (e) => { e.stopPropagation();\n      window.orion.openProfileModal(p.id, 'delete')"),
+    '× do perfil NÃO abre exclusão');
+  assert.ok(app.includes('O × fecha este perfil (preserva login e dados'),
+    'não confunde fechar com excluir');
+  assert.ok(main.includes("'Fechar perfil (preserva login e dados)'"), 'menu do perfil tem Fechar');
+  assert.ok(preload.includes('closeProfile') && preload.includes('reopenProfile'), 'pontes fechar/reabrir');
   assert.ok(css.includes('.profile .profile-close'), '× do perfil estilizado/visível');
   assert.ok(css.includes('.tab .close:hover'), '× da aba visível com hover');
   // Confirmação explica o que apaga e que os outros ficam
@@ -642,7 +662,7 @@ check('× em aba e perfil: excluir perfil confirma, preserva outros e mantém um
   assert.ok(app.includes('window.orion.deleteProfile(editingId)'), 'confirmar exclui de verdade');
   // Último perfil: aviso claro e trava em todas as camadas
   assert.ok(app.includes('É preciso manter um perfil'), 'aviso de manter um perfil');
-  assert.ok(app.includes('Não dá para excluir o único perfil'), '× do único perfil avisa');
+  assert.ok(app.includes('Não dá para fechar o único perfil aberto'), '× do único aberto avisa');
   assert.ok(app.includes('editingProfileCount <= 1'), 'modal trava o último perfil');
   assert.ok(main.includes('store.state.profiles.length <= 1'), 'IPC trava o último perfil');
   assert.ok(main.includes("'Excluir perfil…'"), 'menu do perfil tem Excluir perfil');
@@ -709,7 +729,7 @@ check('auditoria: interface — CSP de ícones, menu no topo, gaveta preserva di
   const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
   const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
   assert.ok(html.includes('img-src') && html.includes('https:'), 'favicon/avatar https liberados na CSP');
-  assert.ok(app.includes("window.orion.openMenu(kind)"), 'menu abre em view no topo, não atrás da página');
+  assert.ok(app.includes("window.orion.openMenu('main')"), 'menu abre em view no topo, não atrás da página');
   assert.ok(main.includes("openModalView('menu'"), 'menu na view do topo');
   assert.ok(app.includes('savedInput'), 'gaveta preserva o que foi digitado');
   assert.ok(app.includes('pressable'), '×/✎ acionáveis por teclado');
@@ -786,17 +806,79 @@ check('print do Daniel: Principal, 1, 2, 2, 3 — segundo 2 vira 4 na abertura, 
   assert.ok(css.includes('#dup-banner[hidden] { display: none !important; }'),
     'hidden da faixa vence o display flex');
 });
-check('menus sem duplicar: Arquivo/Ajuda só no cabeçalho, ☰ só exibição', () => {
+check('menus sem duplicar: só o … no cabeçalho, lateral só painéis Orion', () => {
   const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
   const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
   const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
-  assert.equal((html.match(/id="file-menu-btn"/g) || []).length, 1);
-  assert.equal((html.match(/id="help-menu-btn"/g) || []).length, 1);
+  assert.equal((html.match(/id="main-menu-btn"/g) || []).length, 1);
+  assert.ok(!html.includes('file-menu-btn') && !html.includes('help-menu-btn'));
   assert.ok(main.includes('setMenuBarVisibility(false)'), 'menu nativo não aparece duplicado');
   assert.ok(main.includes('autoHideMenuBar: true'), 'barra nativa escondida (só atalhos)');
-  const mainItems = app.slice(app.indexOf('const mainItems'), app.indexOf('box.replaceChildren'));
-  assert.ok(!mainItems.includes('fileItems') && !mainItems.includes('helpItems'),
-    '☰ não repete Arquivo/Ajuda');
-  assert.ok(!mainItems.includes('openDrawer'), '☰ não repete a barra lateral');
+  assert.ok(!app.includes('fileItems') && !app.includes('helpItems'),
+    'sem menus Arquivo/Ajuda separados');
+  assert.ok(!html.includes('id="toolbar"'), 'lateral sem duplicar o menu …');
 });
 console.log(`\nTotal com duplicados/menus: ${n} testes passaram`);
+
+check('ao inicializar: nova guia / sessão anterior / sites personalizados', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-start-'));
+  const file = path.join(dir, 'estado.json');
+  const st = new Store(file);
+  const a = st.state.profiles[0];
+  st.addTab(a.id, 'https://exemplo.com/velha');
+  const pin = st.addTab(a.id, 'https://exemplo.com/fixada'); pin.pinned = true; st.save();
+  const fechado = st.addProfile('Fechado');
+  st.addTab(fechado.id, 'https://exemplo.com/do-fechado');
+  st.closeProfile(fechado.id); st.setActiveProfile(a.id);
+  // sessão anterior: nada muda
+  st.setStartup('session'); assert.equal(st.applyStartup(), false);
+  assert.ok(st.profile(a.id).tabs.some(t => t.url.includes('/velha')), 'sessão restaura abas');
+  // nova guia: troca não fixadas, mantém fixada e perfil fechado
+  st.setStartup('newtab'); assert.equal(st.applyStartup(), true);
+  assert.ok(st.profile(a.id).tabs.some(t => t.pinned), 'fixada preservada');
+  assert.ok(!st.profile(a.id).tabs.some(t => t.url.includes('/velha')), 'aba da sessão sai');
+  assert.ok(st.profile(a.id).tabs.some(t => t.url === 'about:blank'), 'nova guia abre');
+  assert.ok(st.profile(fechado.id).tabs.some(t => t.url.includes('do-fechado')), 'fechado intacto');
+  // sites personalizados: normaliza, deduplica e abre na ordem
+  st.setStartup('custom', 'muse.ai\nhttps://www.google.com\nmuse.ai\njavascript:alert(1)');
+  assert.deepEqual(st.state.settings.startupUrls,
+    ['https://muse.ai', 'https://www.google.com'], 'sites limpos sem esquema perigoso');
+  st.applyStartup();
+  const urls = st.profile(a.id).tabs.filter(t => !t.pinned).map(t => t.url);
+  assert.deepEqual(urls, ['https://muse.ai', 'https://www.google.com'], 'sites abrem ao inicializar');
+  assert.equal(new Store(file).state.settings.startup, 'custom', 'escolha persiste');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
+  for (const t of ['Ao inicializar', 'Abrir a página de nova guia',
+    'Abas abertas da sessão anterior', 'Abrir sites personalizados',
+    'Início, página inicial e nova guia', 'Navegador padrão', 'Acessibilidade',
+    'Sistema e desempenho', 'Reabrir perfil: '])
+    assert.ok(app.includes(t), 'Configurações tem: ' + t);
+  assert.ok(!app.includes("'🔑 Senhas'") && !app.includes("'🌐 Idiomas'"),
+    'sem seção que não funciona (Senhas/Idiomas fora)');
+  assert.ok(html.includes('id="settings-page"'), 'tela de Configurações');
+  assert.ok(css.includes('.settings-nav') && css.includes('grid-template-columns: 300px 1fr'),
+    'menu lateral estilo referência');
+  assert.ok(main.includes("openModalView('settings')"), 'Configurações em tela cheia');
+  assert.ok(main.includes('store.applyStartup()'), 'startup aplicado ao abrir');
+});
+console.log('Total final com fechar/reabrir perfil + ao inicializar + Configurações: ok');
+
+check('janela privativa: perfil efêmero some ao fechar e não restaura', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-priv-'));
+  const file = path.join(dir, 'estado.json');
+  const st = new Store(file);
+  const priv = st.addPrivateProfile();
+  assert.equal(priv.private, true);
+  assert.equal(st.activeProfile().id, priv.id);
+  const back = new Store(file);
+  assert.ok(!back.profile(priv.id), 'privativo não volta na abertura');
+  assert.ok(back.state.profiles.length >= 1, 'perfil normal continua');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  assert.ok(main.includes("'privativo-' + id"), 'sessão privativa em memória, sem persist:');
+});
+console.log('Total final com menu … + privativa: ok');
