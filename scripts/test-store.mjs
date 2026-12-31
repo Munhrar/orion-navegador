@@ -495,4 +495,57 @@ check('cabeçalho: perfis, abas em largura toda e endereço em linhas separadas'
   const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
   assert.ok(main.includes("cabecalho=' + (headOk"), 'smoke confere o cabeçalho');
 });
-console.log(`\nTotal com UA/layout/modal/cabeçalho: ${n} testes passaram`);
+check('menus Arquivo e Ajuda visíveis no cabeçalho, só itens que funcionam', () => {
+  const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  const preload = fs.readFileSync(new URL('../src/main/preload.js', import.meta.url), 'utf8');
+  const prof = html.slice(html.indexOf('id="profiles-row"'), html.indexOf('id="tabs-row"'));
+  assert.ok(prof.includes('id="file-menu-btn"') && prof.includes('>Arquivo</button>'), 'botão Arquivo no cabeçalho');
+  assert.ok(prof.includes('id="help-menu-btn"') && prof.includes('>Ajuda</button>'), 'botão Ajuda no cabeçalho');
+  for (const label of ['Nova aba (perfil da aba atual)', 'Nova janela', 'Abrir arquivo…',
+    'Salvar página…', 'Imprimir…', 'Configurações do perfil', 'Sair'])
+    assert.ok(app.includes(label), 'Arquivo: ' + label);
+  for (const label of ['Sobre o Orion Navegador (v', 'Verificar atualizações', 'Atualizar agora',
+    'Atalhos de teclado', 'Relatar um problema…'])
+    assert.ok(app.includes(label), 'Ajuda: ' + label);
+  for (const ch of ['app:open-file', 'app:save-page', 'app:quit', 'app:shortcuts', 'app:report-problem'])
+    assert.ok(main.includes("on('" + ch + "'"), 'IPC real: ' + ch);
+  for (const fn of ['openFile', 'savePage', 'quit', 'shortcuts', 'reportProblem'])
+    assert.ok(preload.includes(fn), 'ponte: ' + fn);
+  assert.ok(app.includes("toggleMenu('file')") && app.includes("toggleMenu('help')")
+    && app.includes("toggleMenu('main')"), '☰ continua funcionando');
+  assert.ok(main.includes("{ label: 'Arquivo'") && main.includes("{ label: 'Ajuda'"),
+    'menus nativos equivalentes mantidos');
+});
+check('extensões num lugar só: sem botão Loja, gaveta com todas as opções', () => {
+  const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
+  assert.ok(!html.includes('id="store-btn"'), 'sem botão Loja na barra');
+  assert.ok(!app.includes("$('store-btn')"), 'sem handler do botão Loja');
+  assert.ok(!css.includes('#store-btn'), 'sem CSS do botão Loja');
+  assert.ok(html.includes('data-drawer="extensions"'), 'Extensões na barra lateral');
+  // Gaveta reúne todas as opções
+  for (const label of ['🛒 Abrir a Chrome Web Store', 'Instalar esta extensão',
+    'URL ou ID da extensão na Chrome Web Store', 'Arquivo .crx/.zip', 'Remover',
+    'Tudo de extensões fica aqui'])
+    assert.ok(app.includes(label), 'gaveta: ' + label);
+  assert.ok(app.includes('window.orion.openExtensionStore()'), 'abrir loja pela gaveta');
+  assert.ok(app.includes('window.orion.installCurrentExtension()'), 'instalar da página atual');
+  assert.ok(app.includes('window.orion.installExtensionStore(input.value)'), 'colar URL/ID');
+  assert.ok(app.includes('window.orion.installExtensionFile()'), 'arquivo .crx/.zip');
+  assert.ok(app.includes('window.orion.removeExtension(x.id)'), 'listar/remover');
+  // Menus apontam para a mesma gaveta, sem caminho duplicado para a loja
+  assert.equal((app.match(/item\('🧩 Extensões', openDrawer\('extensions'\)\)/g) || []).length, 1,
+    'um único item Extensões nos menus do renderer');
+  assert.ok(!app.includes("item('🛒 Loja de extensões'"), 'sem item Loja no menu Arquivo');
+  assert.ok(main.includes("{ label: 'Extensões…', click: () => setDrawer('extensions') }"),
+    'menu nativo Arquivo abre a mesma gaveta');
+  assert.ok(!main.includes("label: 'Loja de extensões…'"), 'sem item Loja no menu nativo');
+  // Faixa "Instalar no Orion" mantida
+  assert.ok(html.includes('id="store-banner"'), 'faixa mantida no cabeçalho');
+  assert.ok(app.includes("'Instalar no Orion'"), 'faixa Instalar no Orion mantida');
+});
+console.log(`\nTotal com UA/layout/modal/cabeçalho/menus/extensões: ${n} testes passaram`);
