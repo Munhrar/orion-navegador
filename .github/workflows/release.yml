@@ -26,7 +26,7 @@ name: Lançar versão (Windows + Linux)
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.event.release.tag_name || inputs.tag || github.ref }}
@@ -39,6 +39,7 @@ jobs:
   testes:
     name: Testes
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       version: ${{ steps.versao.outputs.version }}
       tag: ${{ steps.versao.outputs.tag }}
@@ -48,7 +49,7 @@ jobs:
           ref: ${{ github.event.release.tag_name || github.ref }}
       - uses: actions/setup-node@v4
         with:
-          node-version: lts/*
+          node-version: '22'
           cache: npm
       - name: Determinar versão e tag
         id: versao
@@ -73,13 +74,14 @@ jobs:
     name: Build Windows (.exe e .msi)
     needs: testes
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.release.tag_name || github.ref }}
       - uses: actions/setup-node@v4
         with:
-          node-version: lts/*
+          node-version: '22'
           cache: npm
       - run: npm ci
       - name: Gerar instaladores Windows
@@ -110,13 +112,14 @@ jobs:
     name: Build Linux (AppImage e .deb)
     needs: testes
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.release.tag_name || github.ref }}
       - uses: actions/setup-node@v4
         with:
-          node-version: lts/*
+          node-version: '22'
           cache: npm
       - run: npm ci
       - run: npm run dist:linux -- --publish never
@@ -140,14 +143,17 @@ jobs:
     name: Publicar release com os 4 instaladores
     needs: [testes, build-windows, build-linux]
     if: ${{ github.event_name == 'release' || inputs.publicar }}
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.release.tag_name || github.ref }}
       - uses: actions/setup-node@v4
         with:
-          node-version: lts/*
+          node-version: '22'
       - uses: actions/download-artifact@v4
         with:
           path: instaladores
