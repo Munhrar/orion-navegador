@@ -59,19 +59,60 @@ function applyAppearance(s) {
       && window.matchMedia('(prefers-color-scheme: light)').matches);
   document.body.classList.toggle('theme-light', !!light);
   document.body.classList.toggle('density-compact', st.density === 'compact');
-  document.body.classList.toggle('no-sidebar', st.showSidebar === false);
   document.documentElement.style.setProperty('--font-scale',
     String((Number(st.fontScale) || 100) / 100));
 }
 function syncChromeHeight() {
   if (drawerMode || modalMode) return; // gaveta/modal não reportam altura
   requestAnimationFrame(() => {
-    const side = document.body.classList.contains('no-sidebar') ? 0 : 44;
+    const side = document.body.classList.contains('no-sidebar') ? 14 : 44;
     const left = side + (document.body.classList.contains('vertical-tabs') ? 220 : 0);
     const h = $('chrome').offsetHeight;
     document.documentElement.style.setProperty('--chrome-h', h + 'px');
     window.orion.setChromeHeight(h, left);
   });
+}
+
+// Barra lateral auto-hide (pedido Daniel 2027-01-01): passou o mouse na
+// borda, aparece; painel deles aberto, aparece; não fez nada, some.
+// O botão ‹/› fixa/desfixa (fixada fica sempre visível, persistido).
+let sidebarHover = false, sidebarFocus = false, sidebarHideTimer = null;
+function sidebarVisible(s) {
+  const st = (s && s.settings) || {};
+  return !!(st.sidebarPinned || sidebarHover || sidebarFocus
+    || (s && s.openPanelId));
+}
+function applySidebar(s) {
+  const visible = sidebarVisible(s || state);
+  document.body.classList.toggle('no-sidebar', !visible);
+  const tog = $('sidebar-toggle');
+  const pinned = !!((s || state) && (s || state).settings
+    && (s || state).settings.sidebarPinned);
+  tog.textContent = pinned ? '‹' : '›';
+  tog.title = pinned ? 'Desfixar barra lateral (volta a sumir sozinha)'
+    : 'Fixar barra lateral (sem fixar, aparece ao passar o mouse na borda)';
+  tog.setAttribute('aria-expanded', visible ? 'true' : 'false');
+  tog.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+}
+function sidebarShow() {
+  clearTimeout(sidebarHideTimer); sidebarHideTimer = null;
+  if (!sidebarHover) { sidebarHover = true; applySidebar(); syncChromeHeight(); }
+}
+function sidebarScheduleHide() {
+  clearTimeout(sidebarHideTimer);
+  sidebarHideTimer = setTimeout(() => {
+    sidebarHover = false; applySidebar(); syncChromeHeight();
+  }, 500);
+}
+for (const id of ['sidebar', 'sidebar-toggle']) {
+  const zone = $(id);
+  zone.addEventListener('mouseenter', sidebarShow);
+  zone.addEventListener('mouseleave', sidebarScheduleHide);
+  zone.addEventListener('focusin', () => {
+    sidebarFocus = true; applySidebar(); syncChromeHeight(); });
+  zone.addEventListener('focusout', (e) => {
+    if (zone.contains(e.relatedTarget)) return;
+    sidebarFocus = false; sidebarScheduleHide(); });
 }
 
 function render(s) {
@@ -138,9 +179,12 @@ function render(s) {
   renderStoreBanner(s);
   renderDupBanner(s);
   renderDrawer();
+  applySidebar(s);
   syncChromeHeight();
 }
-
+$('sidebar-toggle').onclick=()=>{
+  const pinned=!!(state&&state.settings&&state.settings.sidebarPinned);
+  window.orion.updateSettings({sidebarPinned:!pinned}).then(render);};
 
 // Rede de segurança: nome duplicado já é renomeado na abertura (main);
 // se ainda assim surgir duplicado VAZIO (sem login/dados), ele pode ser
@@ -259,7 +303,7 @@ function tabButton(s, t, group) {
   const pdot = el('span', 'pdot'); pdot.style.background = t.profileColor || '#8b5cf6';
   pdot.title = 'Perfil: ' + (t.profileName || '');
   b.append(pdot,
-    el('span', 'tab-title', (t.pinned ? '📌 ' : '') + (t.title || t.url)),
+    el('span', 'tab-title', (t.pinned ? '📌 ' : '') + (t.assistantName || (/muse\.ai/.test(t.url||'') ? 'Muse' : (t.title || t.url)))),
     el('span', 'tab-profile', t.profileName || ''), close);
   b.oncontextmenu = (e) => { e.preventDefault(); window.orion.contextTab(t.id); };
   b.onclick = () => window.orion.setTab(t.id).then(render);
@@ -350,7 +394,7 @@ function renderDrawer() {
   const s = state;
   const head = el('div', 'drawer-head');
   const titles = { bookmarks: '★ Favoritos deste perfil', history: '🕘 Histórico deste perfil',
-    downloads: '⬇ Downloads', extensions: '🧩 Extensões deste perfil', settings: '⚙ Perfil e atualização' };
+    downloads: '⬇ Downloads', extensions: '🧩 Extensões deste perfil', settings: '⚙ Perfil e atualização', notes:'Notas deste perfil', reading:'Lista de leitura', reader:'Leitor Orion', shield:'Escudo deste site' };
   head.append(el('b', '', titles[drawer]));
   head.append(actBtn('×', () => window.orion.closeDrawer().then(render), 'Fechar'));
   const body = el('div', 'drawer-body');
@@ -387,6 +431,23 @@ function renderDrawer() {
       }
       body.append(row);
     }
+  } else if (drawer === 'notes') {
+    const ta=el('textarea','ext-input'); ta.placeholder='Escreva uma nota…'; ta.rows=4; body.append(ta);
+    body.append(actBtn('Salvar nota',()=>window.orion.addNote(ta.value).then(render)));
+    if(!(s.notes||[]).length)body.append(el('p','empty','Nenhuma nota neste perfil.'));
+    for(const n of s.notes||[])body.append(listItem(n.text,new Date(n.at).toLocaleString('pt-BR'),[actBtn('Remover',()=>window.orion.removeNote(n.id).then(render))]));
+  } else if (drawer === 'reading') {
+    if(!(s.readingList||[]).length)body.append(el('p','empty','Nada salvo. Menu … > Página > Salvar para ler depois.'));
+    for(const b of s.readingList||[])body.append(listItem(b.title,b.url,[actBtn('Abrir',()=>window.orion.openBookmark(b.url).then(render)),actBtn('Remover',()=>window.orion.removeReading(b.url).then(render))]));
+  } else if (drawer === 'reader') {
+    const r=s.reader||{}; body.append(el('h3','',r.title||'Leitor'),el('p','note',r.url||''));
+    for(const para of String(r.text||'').split(/\n\n+/))body.append(el('p','reader-text',para));
+  } else if (drawer === 'shield') {
+    const sh=s.shield||{}; body.append(el('p','note','Site: '+(sh.host||'—')),el('p','note','Conexão: '+(sh.https?'HTTPS':'sem HTTPS')),
+      el('p','note','Rastreadores bloqueados nesta aba: '+(sh.blocked||0)),
+      el('p','note',sh.excepted?'Escudo desligado só neste site.':'Escudo ligado neste site.'));
+    const row=el('div','row'); row.append(actBtn(sh.excepted?'Ligar escudo neste site':'Desligar escudo neste site',()=>window.orion.toggleShieldSite().then(render)),
+      actBtn('Apagar dados deste site',()=>window.orion.clearSiteData().then(render))); body.append(row);
   } else if (drawer === 'extensions') {
     const errText = e => 'Não deu: ' + String(e.message || e).replace(/^Error invoking remote method '[^']+': Error: /, '');
     body.append(el('p', 'note', 'Tudo de extensões fica aqui: abra a loja, instale a extensão da página aberta, cole URL/ID ou use um arquivo .crx/.zip. ' +
@@ -636,6 +697,8 @@ function renderSettings(s) {
            : 'Cookies de terceiros permitidos neste perfil.')));
     c.append(settingCheck('Enviar “Não rastrear” (DNT) aos sites',
       priv.doNotTrack, (on) => savePrivacy({ doNotTrack: on })));
+    c.append(settingCheck('Forçar HTTPS (rede local fora)', priv.forceHttps, (on)=>savePrivacy({forceHttps:on})));
+    c.append(settingCheck('Remover parâmetros de rastreamento dos links', priv.stripTracking, (on)=>savePrivacy({stripTracking:on})));
     c.append(settingCheck('Limpar cookies, cache e histórico ao fechar este perfil',
       priv.clearOnProfileClose, (on) => savePrivacy({ clearOnProfileClose: on },
         on ? 'Ao fechar este perfil, o login dele cai e os dados de navegação são limpos.'
@@ -703,8 +766,8 @@ function renderSettings(s) {
     c.append(settingSelect('Tamanho da fonte da interface', st.fontScale,
       [[90, '90%'], [100, '100%'], [110, '110%'], [125, '125%']],
       (v) => saveSettings({ fontScale: Number(v) })));
-    c.append(settingCheck('Mostrar a barra lateral de painéis Orion',
-      st.showSidebar !== false, (on) => saveSettings({ showSidebar: on })));
+    c.append(settingCheck('Fixar barra lateral de painéis Orion (desfixada, aparece ao passar o mouse na borda e com painel aberto; some sozinha)',
+      !!st.sidebarPinned, (on) => saveSettings({ sidebarPinned: on })));
     c.append(settingCheck('Abas verticais (trilho lateral com os grupos)',
       !!s.verticalTabs, (on) => window.orion.setVerticalTabs(on).then(render)));
     note(c, 'Cor de cada perfil: Configurações > Perfis > Editar. '
@@ -1083,6 +1146,7 @@ function toggleMenu(kind) {
         ? [item('Fechar tela dividida', () => window.orion.splitTab(null).then(render))]
         : others.slice(0, 6).map(t => item('Tela dividida com: ' + (t.title || t.url),
             () => window.orion.splitTab(t.id).then(render)))),
+      item('Reabrir aba fechada', () => window.orion.restoreClosedTab().then(render), 'Ctrl+Shift+T'),
       item('Fechar o Orion', () => window.orion.quit(), 'Ctrl+Q'),
     ]],
     ['Perfil', [
@@ -1091,6 +1155,7 @@ function toggleMenu(kind) {
         item('Reabrir perfil: ' + p.name, () => window.orion.reopenProfile(p.id).then(render))),
       ...(s.profiles || []).map(p => item('Nova guia em: ' + p.name,
         () => window.orion.addTab(p.id).then(render))),
+      item('Nova conta Muse (perfil novo)', () => window.orion.newMuseAccount().then(render)),
       item('Novo grupo de abas', () => openGroupModal({})),
     ]],
     ['Página', [
@@ -1102,6 +1167,11 @@ function toggleMenu(kind) {
       item('Captura de tela', () => window.orion.screenshot().then(render)),
       item('Localizar na página', () => window.orion.openFind(), 'Ctrl+F'),
       item('Salvar página…', () => window.orion.savePage(), 'Ctrl+S'),
+      item('Escudo deste site', openDrawer('shield')),
+      item('Modo leitor', () => window.orion.reader().then(render)),
+      item(s.isReading ? 'Remover da lista de leitura' : 'Salvar para ler depois', () => window.orion.toggleReading().then(render)),
+      item('Vídeo flutuante (PiP)', () => window.orion.pip().then(render)),
+      item(s.muted ? 'Reativar som da aba' : 'Silenciar aba', () => window.orion.muteTab().then(render)),
     ]],
     ['Ferramentas', [
       item('★ Favoritos', openDrawer('bookmarks')),
@@ -1109,6 +1179,8 @@ function toggleMenu(kind) {
       item('⬇ Downloads', openDrawer('downloads')),
       item('🧩 Extensões', openDrawer('extensions')),
       item('Abrir arquivo…', () => window.orion.openFile().then(render), 'Ctrl+O'),
+      item('Notas', openDrawer('notes')),
+      item('Lista de leitura', openDrawer('reading')),
       item('Excluir dados de navegação', () => window.orion.clearBrowsingData().then(render)),
     ]],
     ['Configurações', [], () => window.orion.openDrawer('settings').then(render)],

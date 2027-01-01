@@ -253,10 +253,17 @@ body.density-compact .settings-nav-item { padding: 8px 12px; }
 body.density-compact .settings-card { padding: 14px; gap: 8px; }
 body.density-compact .settings-check { padding: 5px 10px; }
 
-/* Aparência: barra lateral escondida */
-body.no-sidebar #sidebar, body.no-sidebar #toolbar { display: none; }
-body.no-sidebar header { padding-left: 10px; }
-body.no-sidebar.vertical-tabs #tabs { left: 0; }
+/* Barra lateral auto-hide: some sozinha (faixa fina de 14px na borda),
+   aparece no hover da borda/foco e com painel aberto; botão fixa/desfixa.
+   Botões preservados, nada removido. */
+#sidebar { transition: width .18s ease; }
+#sidebar-toggle { position: fixed; left: 5px; bottom: 8px; width: 34px; height: 28px; min-height: 28px;
+  padding: 0; z-index: 7; border-radius: 8px; font-size: 18px; line-height: 1; }
+body.no-sidebar #sidebar { width: 14px; padding: 8px 0; }
+body.no-sidebar #sidebar .panel-btn, body.no-sidebar #toolbar { display: none; }
+body.no-sidebar #sidebar-toggle { left: 1px; width: 12px; font-size: 14px; }
+body.no-sidebar header { padding-left: 24px; }
+body.no-sidebar.vertical-tabs #tabs { left: 14px; }
 
 /* Aparência: tema claro (contraste conferido: texto escuro sobre claro) */
 body.theme-light { background: #f4f1fb; color: #221638; }

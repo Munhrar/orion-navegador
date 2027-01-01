@@ -6,7 +6,7 @@
 <title>Orion Navegador</title>
 <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body class="no-sidebar">
 <header id="chrome">
   <!-- Perfis e abas na mesma linha: sem logo/nome (já estão na barra de
        título) e sem botões + Perfil/Grupo (vivem no menu … > Perfil),
@@ -35,6 +35,7 @@
   </div>
 </header>
 <nav id="sidebar" aria-label="Painéis Orion"></nav>
+<button id="sidebar-toggle" title="Recolher barra lateral" aria-label="Recolher ou expandir barra lateral">‹</button>
 <div id="drawer" hidden></div>
 <main id="settings-page" hidden aria-label="Configurações"></main>
 <div id="main-menu" role="menu" hidden></div>
