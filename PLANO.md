@@ -130,3 +130,20 @@ navegador em cada aba. Implementado desktop e Android:
   avatar da assistente no DOM da página carregada (só metadados de `img`,
   pontuação por alt/classe/tamanho/formato, só https/data:image), com
   reconferência periódica e fallback para favicon. Nada é enviado para fora.
+
+- Próxima atualização Android (pedido Daniel 2026-12-31): remover atalhos padrão da página inicial (Muse/Google/YouTube/GitHub/WhatsApp/Wikipedia). Não remover agora.
+- Próxima atualização: botão/atalho para ligar o Cloudflare WARP ao abrir o Orion (WARP é VPN do sistema, não embutir sem permissão da Cloudflare). Pedido Daniel 2026-12-31.
+- Aba Muse identificada pelo nome da IA no título (ex.: Mirajane, Freya), coletado do avatar/nome da assistente da conta. Pedido Daniel 2026-12-31.
+- Próxima atualização: Orion Music como atalho na página inicial (ícone próprio) e no menu/painéis. Pedido Daniel 2026-12-31.
+- CORRIGIR Android: perfil não separou no teste real (segunda aba muse.ai abriu chat já logado). Isolamento de perfil/aba é o extra principal. Relato Daniel 2026-12-31.
+- 0.3.13 Android preparada (31/12/2026): assinatura estável via secrets ANDROID_KEYSTORE_* (causa do erro de atualizar por cima: chave debug efêmera do Actions), atalhos padrão removidos, Orion Music atalho+menu, botão WARP, nome da IA na aba Muse, isolamento de perfil conferido + oferta de perfil novo para outra conta Muse. Falta cadastrar secrets no GitHub e publicar.
+- Privacidade estilo Brave (pesquisa 2026-12-31): implementar no Orion o que Brave Android tem e Vivaldi não/mais fraco: bloqueio anúncios/rastreadores ligado por padrão com listas, fingerprinting, upgrade HTTPS, remover parâmetros de rastreamento, GPC, apagar dados de um site (shred), bloqueio de scripts/elementos por site, escudo por site. Identidade Orion, créditos no Sobre/GitHub.
+- DuckDuckGo (pesquisa 2026-12-31): botão fogo limpar tudo num toque, bloquear rastreadores antes de carregar, forçar HTTPS, GPC, esconder pop-up de cookies, nota de privacidade por site. E-mail @duck e proteção em outros apps dependem de serviço/VPN deles, não embutir. Implementar o viável no padrão Orion com créditos.
+- 0.3.14 Android preparada (31/12/2026, sem publicar): privacidade por padrão — bloqueio anúncios/rastreadores ligado (lista embutida, shouldInterceptRequest, contador no escudo, exceção por site), cookies de terceiros bloqueados, forçar HTTPS (rede local fora, fallback http), remover parâmetros de rastreamento, GPC+DNT, anti-fingerprinting viável no WebView, esconder pop-up de cookies (só recusar), apagar dados de um site, limpar tudo num toque. Créditos Brave/DuckDuckGo/Vivaldi no Sobre e README. E-mail protegido/proteção em outros apps fora (decisão Daniel: só grátis que funciona).
+- Corrigir título aba Muse Android: mostrar nome da IA (Freya na 1ª, Mirajane na 2ª no teste de Daniel 2026-12-31), não "Your Personal AI Agent". Coletar nome do cabeçalho da página, não só do title.
+- 0.3.15 Android preparada (31/12/2026, sem publicar): seletor de arquivos WebView (onShowFileChooser múltiplo + câmera/galeria FileProvider, cancelar limpa callback) — causa: faltava o método, + do muse.ai morto; permissões câmera/mic/localização com permissão Android real; nome do agente coletado do cabeçalho da página Muse (título genérico rejeitado, fallback "Muse").
+- Corrigir Android: ao tocar na barra de endereço, about:blank deve sumir/selecionar tudo, sem deletar manualmente. Relato Daniel 2026-12-31.
+- Aba Muse ainda mostra "Muse", não nome do agente (Mirajane visível no cabeçalho). Coleta falhou; investigar seletor/tempo. Print Daniel 2026-12-31 22:03.
+- Trocar ícone Orion Music pelo ícone da identidade visual Orion (o atual nota/órbita não agradou). Print Daniel 2026-12-31 22:04.
+- Extensões Android: Daniel aprovou, melhorar se puder (ex.: userscripts próprios Orion como alternativa real no WebView). 2026-12-31.
+- 0.3.16 desktop (2027-01-01): fechar última aba/único perfil não fecha mais o Orion, abre nova guia (print Daniel). Publicar release desktop.

@@ -64,6 +64,10 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 - Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
 - Android em `android/` (adiantado a pedido do Daniel): perfis ilimitados, minSdk 21, matriz de compatibilidade em `android/README.md`; APK pelo workflow Build Android. Sem gerenciador de senhas (Fase 2) e sem sincronização (pelo meio do próprio usuário) ainda.
 - Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
+## Novidades da v0.3.16
+
+- **Fechar aba/perfil não fecha mais o Orion**: com um perfil e uma aba, o × da aba e o × do perfil fechavam o navegador inteiro (relato com print em 2027-01-01). Agora fechar a última aba abre uma nova guia no mesmo perfil e fechar o único perfil reabre com nova guia, preservando login e dados. Só o × da janela ou Sair fecha o aplicativo.
+
 ## Novidades da v0.3.11
 
 - **Privacidade robusta por perfil**: bloquear cookies de terceiros, enviar “Não rastrear” (DNT), limpar cookies/cache/histórico ao fechar o perfil, limpar histórico/cache/cookies/tudo com confirmação, permissões de sites (câmera, localização, notificações, área de transferência, tela) em Perguntar/Bloquear, buscador à escolha e DNS seguro (DoH Cloudflare/Google/Quad9).
