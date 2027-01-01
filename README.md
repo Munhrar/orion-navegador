@@ -4,7 +4,7 @@
 
 Navegador desktop com **perfis ilimitados e isolados** — cada perfil tem login, cookies, cache, histórico, favoritos e extensões próprios, sem precisar instalar vários navegadores para usar várias contas do mesmo site. Os projetos Orion entram como painéis leves na barra lateral.
 
-Plano completo: [PLANO.md](PLANO.md). Estado atual: **Fase 1 (v0.2.0)**.
+Plano completo: [PLANO.md](PLANO.md). Estado atual: **v0.4.0 desktop** (Android segue na 0.3.15).
 
 ## Como rodar
 
@@ -15,7 +15,7 @@ npm install
 npm start
 ```
 
-## O que funciona na Fase 1
+## O que funciona
 
 - **Perfis ilimitados** com isolamento real pelo motor (session partition `persist:perfil-<id>`): criar, renomear, cor, excluir (apaga os dados do perfil), menu de contexto do perfil. Nome repetido é numerado automaticamente para um nome único (2 → 3 → 4; "Novo perfil" → "Novo perfil (2)"), com aviso no formulário antes de salvar; perfis antigos já duplicados são renomeados automaticamente na abertura para nome único (ex.: Principal, 1, 2, 2, 3 abre como Principal, 1, 2, 4, 3), preservando login e todos os dados — nada é apagado.
 - **Abas por perfil**: preguiçosas e **dormentes** (view descartada após 10 min de inatividade, economia de RAM), fixar, duplicar, fechar outras, mover para outro perfil (menu de contexto da aba).
@@ -30,7 +30,7 @@ npm start
   - Fora por decisão do Daniel: Orion Player/vídeo e Orion Email (em produção com a Freya) — nem reservados.
 - **Fechar/excluir perfil nunca trava**: limpeza de sessão com prazo, modal fecha antes da limpeza, Esc fecha o modal sempre e modal que não aparece é removido sozinho.
 - **Menu … (três pontinhos)** em pt-BR como nos outros navegadores (um caminho só por função; menu nativo escondido, só atalhos; barra lateral só com painéis Orion), contexto da página (voltar, recarregar, salvar, copiar link, abrir em nova aba/outro perfil), da aba e do perfil. Foco visível, teclado e alvos de toque ≥ 40px.
-- **Atualização silenciosa** (padrão Merlin): verificação automática a cada 30 min e pelo menu, download em segundo plano com conferência de tamanho e **SHA-256**, aviso antes de fechar com opção **adiar 1 hora**, instalação silenciosa (`.exe` NSIS `/S`, `.msi` `/qn`, AppImage substituído no lugar) **preservando perfis, logins e dados**, reabertura automática. Falha de instalação adia nova tentativa automática por 24h (manual continua no menu). Fonte: GitHub Releases — repositório configurado num único lugar, `REPO` em `src/main/updater.js` (hoje `Munhrar/orion-navegador`, ainda não publicado; até lá a verificação informa "sem release publicada"). `.deb`/macOS: instalador é aberto para conclusão assistida.
+- **Atualização silenciosa** (padrão Merlin): verificação automática a cada 30 min e pelo menu, download em segundo plano com conferência de tamanho e **SHA-256**, aviso antes de fechar com opção **adiar 1 hora**, instalação silenciosa (`.exe` NSIS `/S`, `.msi` `/qn`, AppImage substituído no lugar) **preservando perfis, logins e dados**, reabertura automática. Falha de instalação adia nova tentativa automática por 24h (manual continua no menu). Fonte: GitHub Releases — repositório configurado num único lugar, `REPO` em `src/main/updater.js` (hoje `Munhrar/orion-navegador`). `.deb`/macOS: instalador é aberto para conclusão assistida.
 - **Widevine/DRM**: dependência trocada para o **castLabs Electron for Content Security** (`v45.5.0+wvcus`, via GitHub — não está no registro npm), com chamada protegida a `components.whenReady()`. A conta EVS do Daniel já existe para a assinatura de produção no build Windows. Neste ambiente o binário ECS não foi executado; o smoke test rodou com Electron comum. Validar Netflix/streaming no PC do Daniel após `npm install`.
 
 ## Testes
@@ -39,7 +39,7 @@ npm start
 npm test
 ```
 
-21 testes de lógica pura: perfis ilimitados, persistência, favoritos, histórico, rastreadores, ID de extensão, extração `.zip`/`.crx` com rejeição de fuga de caminho, zoom, dormência, abas (fixar/duplicar/fechar outras/mover), decisão de atualização (nova/antiga, adiar, falha, desligada), asset/SHA-256/scripts de instalação e painéis (sem Player/Email). Smoke headless do app também executado (janela abre, estado criado, painéis listados).
+Testes de lógica pura (`npm test`): perfis ilimitados, persistência, favoritos, histórico, rastreadores, ID de extensão, extração `.zip`/`.crx` com rejeição de fuga de caminho, zoom, dormência, abas (fixar/duplicar/fechar outras/mover), decisão de atualização (nova/antiga, adiar, falha, desligada), asset/SHA-256/scripts de instalação e painéis (sem Player/Email). Smoke headless do app também executado (janela abre, estado criado, painéis listados).
 
 ## Build (instaladores)
 
@@ -60,7 +60,7 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 
 - Extensões: compatibilidade parcial (ver aviso acima); content scripts/service workers de MV3 têm suporte limitado no Electron.
 - Bloqueio de rastreadores é básico (lista embutida de domínios), não substitui um bloqueador completo tipo uBlock.
-- Atualização silenciosa só funciona de verdade quando o repositório GitHub existir com releases e instaladores nomeados por plataforma; `.deb` exige instalação assistida.
+- `.deb` exige instalação assistida.
 - Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
 - Android em `android/` (adiantado a pedido do Daniel): perfis ilimitados, minSdk 21, matriz de compatibilidade em `android/README.md`; APK pelo workflow Build Android. Sem gerenciador de senhas (Fase 2) e sem sincronização (pelo meio do próprio usuário) ainda.
 - Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
