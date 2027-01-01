@@ -147,3 +147,4 @@ navegador em cada aba. Implementado desktop e Android:
 - Trocar ícone Orion Music pelo ícone da identidade visual Orion (o atual nota/órbita não agradou). Print Daniel 2026-12-31 22:04.
 - Extensões Android: Daniel aprovou, melhorar se puder (ex.: userscripts próprios Orion como alternativa real no WebView). 2026-12-31.
 - 0.3.16 desktop (2027-01-01): fechar última aba/único perfil não fecha mais o Orion, abre nova guia (print Daniel). Publicar release desktop.
+- 0.4.0 desktop (2027-01-01, versão final incorporando tudo, sem publicar): escudo por site, HTTPS/tracking/GPC ligados, leitor, notas, lista leitura, reabrir aba, PiP, silenciar; Nova conta Muse perfil novo isolado + nome agente no título; menu … layout/design e cores Orion intocados; lateral auto-hide (hover na borda/painel aberto aparece, idle some, botão fixa). Referências Brave/Vivaldi/Opera/DuckDuckGo no README.

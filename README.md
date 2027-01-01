@@ -64,6 +64,13 @@ O build do Windows deve rodar no Windows (com assinatura EVS para Widevine de pr
 - Widevine ainda não validado em reprodução real; Linux sem VMP pode limitar qualidade de streaming.
 - Android em `android/` (adiantado a pedido do Daniel): perfis ilimitados, minSdk 21, matriz de compatibilidade em `android/README.md`; APK pelo workflow Build Android. Sem gerenciador de senhas (Fase 2) e sem sincronização (pelo meio do próprio usuário) ainda.
 - Nova janela compartilha o mesmo estado/perfis; abas são as mesmas entre janelas.
+## Novidades da v0.4.0
+
+- **Melhor dos navegadores, padrão Orion**: escudo por site (contador, exceção só naquele site, apagar dados do site), anti-rastreamento ligado, cookies de terceiros bloqueados, DNT+GPC, forçar HTTPS (rede local fora) e remover parâmetros de rastreamento — tudo desligável em Configurações > Privacidade. Modo leitor, notas por perfil, lista de leitura, reabrir aba fechada (Ctrl+Shift+T), vídeo flutuante (PiP) e silenciar aba, nas categorias existentes do menu … (layout/design do menu inalterados).
+- **Conta Muse isolada por aba/perfil**: menu … > Perfil > Nova conta Muse (perfil novo) abre sessão separada, sem herdar login; abrir muse.ai num perfil que já tem aba Muse oferece perfil novo isolado. Título da aba mostra o nome do agente coletado do cabeçalho (ex.: Mirajane/Freya), nunca o título genérico.
+- **Barra lateral auto-hide**: some sozinha (faixa fina na borda), aparece ao passar o mouse na borda e enquanto um painel Orion está aberto; botão ‹/› fixa/desfixa. Botões dos painéis preservados.
+- Referências de boas práticas (sem cópia de código/design): Brave, Vivaldi, Opera e DuckDuckGo. Sem VPN embutida nem promessa incompatível.
+
 ## Novidades da v0.3.16
 
 - **Fechar aba/perfil não fecha mais o Orion**: com um perfil e uma aba, o × da aba e o × do perfil fechavam o navegador inteiro (relato com print em 2027-01-01). Agora fechar a última aba abre uma nova guia no mesmo perfil e fechar o único perfil reabre com nova guia, preservando login e dados. Só o × da janela ou Sair fecha o aplicativo.
