@@ -9,8 +9,8 @@ android {
         applicationId = "com.orion.navegador"
         minSdk = 21
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.3.14"
+        versionCode = 15
+        versionName = "0.3.15"
     }
     // Assinatura ESTÁVEL (correção 0.3.13): APK debug do GitHub Actions usa
     // chave debug efêmera do runner — muda a cada build e o Android recusa
@@ -46,6 +46,7 @@ android {
 }
 dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.core:core:1.13.1") // FileProvider (foto da câmera no seletor de arquivos)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303") // org.json real nos testes locais (o stub do Android não executa)
 }
