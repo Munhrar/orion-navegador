@@ -1169,14 +1169,14 @@ check('0.3.11: privacidade, aparência, sistema, extensões, ícones e MIT', () 
   assert.equal(st.state.settings.theme, 'dark');
   assert.equal(st.state.settings.sleepMinutes, 10);
   st.setSettings({ theme: 'light', density: 'compact', fontScale: 110,
-    showSidebar: false, searchEngine: 'google', secureDnsMode: 'secure',
+    sidebarPinned: true, searchEngine: 'google', secureDnsMode: 'secure',
     secureDnsProvider: 'quad9', sleepMinutes: 30, preloadNeighbors: true,
     hardwareAcceleration: false, newTabRecents: false });
   const back = new Store(file);
   assert.equal(back.state.settings.theme, 'light');
   assert.equal(back.state.settings.secureDnsProvider, 'quad9');
   assert.equal(back.state.settings.sleepMinutes, 30);
-  assert.equal(back.state.settings.showSidebar, false);
+  assert.equal(back.state.settings.sidebarPinned, true);
   back.setSettings({ theme: 'neon', sleepMinutes: 7, fontScale: 999, searchEngine: 'x' });
   assert.equal(back.state.settings.theme, 'dark', 'tema inválido volta ao padrão');
   assert.equal(back.state.settings.sleepMinutes, 10);
@@ -1191,7 +1191,7 @@ check('0.3.11: privacidade, aparência, sistema, extensões, ícones e MIT', () 
   assert.equal(back2.profile(p1.id).privacy.blockThirdPartyCookies, true);
   assert.equal(back2.profile(p1.id).privacy.permissions.media, 'deny');
   assert.equal(back2.profile(p1.id).privacy.permissions.geolocation, 'ask', 'permissão inválida vira Perguntar');
-  assert.equal(back2.profile(p2.id).privacy.blockThirdPartyCookies, false, 'privacidade é por perfil');
+  assert.equal(back2.profile(p2.id).privacy.blockThirdPartyCookies, true, 'padrão ligado por perfil'); back2.setPrivacy(p2.id,{blockThirdPartyCookies:false}); assert.equal(back2.profile(p1.id).privacy.blockThirdPartyCookies,true,'privacidade é por perfil');
   fs.rmSync(dir, { recursive: true, force: true });
   // Cookies de terceiros: outro domínio sim, subdomínio do mesmo site não.
   assert.equal(isThirdPartyRequest('https://loja.com.br/pagina', 'https://ads.doubleclick.net/x'), true);
@@ -1229,7 +1229,7 @@ check('0.3.11: privacidade, aparência, sistema, extensões, ícones e MIT', () 
   for (const trecho of ['Bloquear cookies de terceiros', 'Não rastrear',
       'Limpar cookies, cache e histórico ao fechar este perfil',
       'Permissões de sites', 'DNS seguro (DoH)', 'Seguir o sistema',
-      'Densidade', 'Tamanho da fonte da interface', 'Mostrar a barra lateral',
+      'Densidade', 'Tamanho da fonte da interface', 'Fixar barra lateral de painéis Orion',
       'Dormir abas inativas depois de', 'Dormir abas inativas agora',
       'Pré-carregar as abas vizinhas', 'Aceleração de hardware',
       'Pesquisar extensão na Chrome Web Store', 'Pesquisar na loja',
@@ -1247,6 +1247,47 @@ check('0.3.11: privacidade, aparência, sistema, extensões, ícones e MIT', () 
   assert.ok(license.startsWith('MIT License'));
   assert.ok(license.includes('Copyright (c) 2026 Daniel (Munhrar)'));
   assert.equal(pkg.license, 'MIT');
-  assert.equal(pkg.version, '0.3.16');
+  assert.equal(pkg.version, '0.4.0');
   assert.ok(pkg.build.files.includes('LICENSE'), 'licença vai no pacote');
+});
+
+check('0.4.0: escudo, leitor, notas, leitura, PiP e Muse isolado', () => {
+  const { stripTrackingParams, httpsUpgrade, chooseAssistantName } = createRequire(import.meta.url)('../src/main/lib.js');
+  assert.equal(stripTrackingParams('https://x.com/?a=1&utm_source=y&fbclid=z'), 'https://x.com/?a=1');
+  assert.equal(httpsUpgrade('http://x.com/'), 'https://x.com/');
+  assert.equal(httpsUpgrade('http://127.0.0.1:8973/'), 'http://127.0.0.1:8973/');
+  assert.equal(chooseAssistantName(['Mensagem','Mirajane']), 'Mirajane');
+  assert.equal(chooseAssistantName(['Your Personal AI Agent from Meta']), null);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orion-0317-'));
+  const st = new Store(path.join(dir,'estado.json')); const p = st.state.profiles[0];
+  assert.equal(p.privacy.forceHttps, true); assert.equal(p.privacy.stripTracking, true);
+  st.addNote(p.id,'oi'); assert.equal(p.notes.length,1);
+  st.toggleReading(p.id,'https://x.com/','X'); assert.equal(p.readingList.length,1);
+  const t=st.addTab(p.id,'https://muse.ai'); st.closeTab(p.id,t.id);
+  assert.equal(st.restoreClosedTab(p.id).url,'https://muse.ai');
+  assert.equal(st.toggleShieldException(p.id,'x.com'),true);
+  fs.rmSync(dir,{recursive:true,force:true});
+  const app=fs.readFileSync(new URL('../src/renderer/app.js',import.meta.url),'utf8');
+  const main=fs.readFileSync(new URL('../src/main/main.js',import.meta.url),'utf8');
+  for(const s of ['sidebar-toggle','Nova conta Muse (perfil novo)','Escudo deste site','Modo leitor','Lista de leitura','Vídeo flutuante (PiP)','Reabrir aba fechada','Guias e janelas','Configurações']) assert.ok(app.includes(s),s);
+  for(const s of ["on('muse:new-account'","Outra conta Muse?","on('page:pip'","on('site:clear-data'","Sec-GPC"]) assert.ok(main.includes(s),s);
+});
+
+check('0.4.0 lateral auto-hide: hover/painel aparece, idle some, fixa', () => {
+  const { cleanSettings } = createRequire(import.meta.url)('../src/main/store.js');
+  assert.equal(cleanSettings({}).sidebarPinned, false, 'padrão: auto-hide, não fixada');
+  assert.equal(cleanSettings({ sidebarPinned: true }).sidebarPinned, true);
+  assert.equal(cleanSettings({ showSidebar: true }).sidebarPinned, false,
+    'estado antigo não fixa a lateral');
+  const app = fs.readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
+  for (const s of ['sidebarVisible', 'sidebarHover', 'sidebarFocus', 'openPanelId',
+      "addEventListener('mouseenter', sidebarShow)",
+      "addEventListener('mouseleave', sidebarScheduleHide)",
+      'sidebarPinned:!pinned', 'Fixar barra lateral'])
+    assert.ok(app.includes(s), 'auto-hide: ' + s);
+  assert.ok(html.includes('<body class="no-sidebar">'), 'abre recolhida, sem flash');
+  assert.ok(css.includes('body.no-sidebar #sidebar { width: 14px'), 'faixa fina na borda');
+  assert.ok(css.includes('#sidebar { transition: width'), 'transição suave');
 });
