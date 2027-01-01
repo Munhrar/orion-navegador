@@ -512,13 +512,21 @@ function discardView(tabId) {
   const v = views.get(tabId);
   if (v) { for (const w of windows) { try { w.contentView.removeChildView(v); } catch {} } v.webContents.close(); views.delete(tabId); }
 }
-// Fechar a última aba/perfil fecha o Orion (como nos outros navegadores),
-// em vez de recriar uma "Nova aba" idêntica. Dados/login ficam; a próxima
-// abertura recria a aba inicial (sanitize no store).
-function quitIfNoOpenTabs() {
-  if (store.openTabs().length) return false;
-  try { store.save(); } catch {}
-  setTimeout(() => app.quit(), 50);
+// Fechar aba/perfil NUNCA fecha o Orion (relato Daniel 2027-01-01: com
+// 1 perfil + 1 aba, o × da aba e o × do perfil fechavam o navegador).
+// Sem aba aberta, abre nova guia: no perfil preferido, senão no primeiro
+// perfil não privativo (reabrindo-o se fechado). Só o × da janela/Sair fecha.
+function ensureOpenTab(preferredProfileId) {
+  const open = store.openTabs()[0];
+  if (open) { activateTab(open.profile.id, open.tab.id); return true; }
+  const p = store.profile(preferredProfileId) && !store.profile(preferredProfileId).private
+    ? store.profile(preferredProfileId)
+    : store.state.profiles.find(x => !x.private) || store.state.profiles[0];
+  if (!p) return false;
+  store.reopenProfile(p.id);
+  if (!p.tabs.length) store.addTab(p.id);
+  const t = p.tabs.find(x => x.id === p.activeTabId) || p.tabs[0];
+  activateTab(p.id, t.id);
   return true;
 }
 function closeTab(tabId) {
@@ -530,7 +538,7 @@ function closeTab(tabId) {
   const owner = store.profile(ownerId);
   const next = (owner && owner.open !== false && owner.activeTabId && store.findTab(owner.activeTabId)) || store.openTabs()[0];
   if (next) activateTab(next.profile.id, next.tab.id);
-  else if (quitIfNoOpenTabs()) return;
+  else { ensureOpenTab(ownerId); return; }
   layout(); pushState();
 }
 function activeView() {
@@ -917,7 +925,7 @@ function groupContextMenu(groupId) {
     { label: 'Fechar grupo (' + count + (count === 1 ? ' aba' : ' abas') + ')', click: () => {
         for (const t of store.closeGroup(profileId, groupId)) discardView(t.id);
         const next = store.openTabs()[0];
-        if (next) activateTab(next.profile.id, next.tab.id); else quitIfNoOpenTabs(); } },
+        if (next) activateTab(next.profile.id, next.tab.id); else ensureOpenTab(); } },
   ]).popup({ window: win });
 }
 function openProfileModal(p, action) {
@@ -955,7 +963,7 @@ async function closeProfileFully(pid) {
     await deleteProfileFully(pid);
     const next = store.openTabs()[0];
     if (next) activateTab(next.profile.id, next.tab.id);
-    else if (quitIfNoOpenTabs()) return true;
+    else { ensureOpenTab(pid); return true; }
     layout(); pushState(); return true;
   }
   const tabIds = p.tabs.map(t => t.id);
@@ -972,7 +980,12 @@ async function closeProfileFully(pid) {
   }
   const next = store.openTabs()[0];
   if (next) activateTab(next.profile.id, next.tab.id);
-  else if (quitIfNoOpenTabs()) return true;
+  else {
+    // Único perfil: não fecha o Orion nem reabre idêntico — as abas dele
+    // fecham (login/dados ficam) e abre uma nova guia limpa nele.
+    for (const id of tabIds) store.closeTab(pid, id);
+    ensureOpenTab(pid); return true;
+  }
   layout(); pushState(); return true;
 }
 async function deleteProfileFully(pid) {
@@ -1097,7 +1110,7 @@ function registerIpc() {
             && await deleteProfileFully(pid)) removed++;
       }
     const next = store.openTabs()[0];
-    if (next) activateTab(next.profile.id, next.tab.id); else quitIfNoOpenTabs();
+    if (next) activateTab(next.profile.id, next.tab.id); else ensureOpenTab();
     pushState();
     return { ...publicState(), removedDuplicates: removed };
   });
@@ -1106,7 +1119,7 @@ function registerIpc() {
     closeModalView(); // modal sai já; limpeza com prazo não segura a tela
     await deleteProfileFully(str(id, 64));
     const next = store.openTabs()[0];
-    if (next) activateTab(next.profile.id, next.tab.id); else quitIfNoOpenTabs();
+    if (next) activateTab(next.profile.id, next.tab.id); else ensureOpenTab();
     return publicState();
   });
   on('profile:close', async ({ id }) => { await closeProfileFully(str(id, 64)); return publicState(); });
@@ -1247,7 +1260,7 @@ function registerIpc() {
     const f = store.findGroup(str(groupId, 64));
     if (f) for (const t of store.closeGroup(f.profile.id, f.group.id)) discardView(t.id);
     const next = store.openTabs()[0];
-    if (next) activateTab(next.profile.id, next.tab.id); else quitIfNoOpenTabs();
+    if (next) activateTab(next.profile.id, next.tab.id); else ensureOpenTab();
     return publicState(); });
   on('group:ungroup', ({ groupId }) => {
     const f = store.findGroup(str(groupId, 64));
