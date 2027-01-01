@@ -1,10 +1,13 @@
 package com.orion.navegador
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.MediaStore
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -23,6 +26,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.*
 import android.widget.*
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -58,6 +63,13 @@ class MainActivity : Activity() {
         override fun run() { probeAvatar(activeTab()); avatarHandler.postDelayed(this, 5000) }
     }
     private var multiProfile = false
+    // Seletor de arquivos do WebView (<input type=file>): sem
+    // onShowFileChooser o toque no + do muse.ai não fazia nada (0.3.14).
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var cameraPhotoUri: Uri? = null
+    private var cameraPhotoFile: File? = null
+    // Permissão de mídia do site aguardando a permissão Android real.
+    private var pendingPermissionRequest: PermissionRequest? = null
     private val colors = listOf(0xFF7C3AED, 0xFFFF8A00, 0xFF0891B2, 0xFFDB2777, 0xFF16A34A, 0xFF2563EB, 0xFFDC2626, 0xFF9333EA).map { it.toInt() } // com alfa: sem alfa o fundo some
     private var bg = Color.parseColor("#17102B")
     private var panel = Color.parseColor("#241547")
@@ -388,11 +400,17 @@ class MainActivity : Activity() {
                     else -> view.title?.takeIf { it.isNotBlank() } ?: url
                 }
                 if (!Store.isMuseUrl(url)) { tab.icon = null; tab.assistantName = null }
-                else Store.assistantNameFromTitle(view.title, url)?.let { tab.assistantName = it }
+                else {
+                    // Título da página é genérico; o nome vem do cabeçalho
+                    // (probeAssistantName). Título só como reserva.
+                    Store.assistantNameFromTitle(view.title, url)?.let { tab.assistantName = it }
+                    tab.title = tab.assistantName ?: "Muse"
+                }
                 if (!tab.isPrivate) store.addHistory(tab.profileId, tab.title, url)
                 save(); refreshTabs()
                 if (tab.id == store.activeTabId) address.setText(if (url == Store.HOME) "" else url)
                 if (!tab.isPrivate) { collectFavicon(tab); probeAvatar(tab) }
+                else probeAssistantName(tab)
                 if (url.startsWith("http")) {
                     if (store.settings.antiFingerprint || store.settings.globalPrivacyControl)
                         view.evaluateJavascript(Store.FINGERPRINT_JS, null)
@@ -414,11 +432,49 @@ class MainActivity : Activity() {
             override fun onPermissionRequest(req: PermissionRequest) {
                 if (!store.settings.permissionsAsk) { req.deny(); return }
                 runOnUiThread {
+                    val labels = req.resources.map { when (it) {
+                        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> "câmera"
+                        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> "microfone"
+                        else -> it } }
                     AlertDialog.Builder(this@MainActivity).setTitle("Permissão do site")
-                        .setMessage("${req.origin} pede: ${req.resources.joinToString()}")
-                        .setPositiveButton("Permitir") { _, _ -> req.grant(req.resources) }
+                        .setMessage("${req.origin} pede: ${labels.joinToString()}")
+                        .setPositiveButton("Permitir") { _, _ -> grantSitePermission(req) }
                         .setNegativeButton("Negar") { _, _ -> req.deny() }
                         .setOnCancelListener { req.deny() }.show()
+                }
+            }
+            override fun onPermissionRequestCanceled(req: PermissionRequest) {
+                if (pendingPermissionRequest === req) pendingPermissionRequest = null
+            }
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String, callback: GeolocationPermissions.Callback) {
+                if (!store.settings.permissionsAsk) { callback.invoke(origin, false, false); return }
+                runOnUiThread {
+                    AlertDialog.Builder(this@MainActivity).setTitle("Localização")
+                        .setMessage("$origin pede sua localização.")
+                        .setPositiveButton("Permitir") { _, _ ->
+                            requestAndroidPermissions(
+                                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION)) { granted ->
+                                callback.invoke(origin, granted, false) } }
+                        .setNegativeButton("Negar") { _, _ -> callback.invoke(origin, false, false) }
+                        .setOnCancelListener { callback.invoke(origin, false, false) }.show()
+                }
+            }
+            // <input type=file> (ex.: + ao lado de Mensagem no muse.ai):
+            // seletor múltiplo + câmera/galeria; cancelar limpa o callback.
+            override fun onShowFileChooser(view: WebView,
+                    callback: ValueCallback<Array<Uri>>,
+                    params: FileChooserParams): Boolean {
+                filePathCallback?.onReceiveValue(null) // cancela o anterior
+                filePathCallback = callback
+                return try {
+                    startActivityForResult(buildFileChooserIntent(params), REQUEST_FILE_CHOOSER)
+                    true
+                } catch (e: Exception) {
+                    filePathCallback = null; callback.onReceiveValue(null)
+                    toast("Não foi possível abrir o seletor de arquivos.")
+                    false
                 }
             }
             override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
@@ -453,6 +509,7 @@ class MainActivity : Activity() {
     // Avatar da assistente na página do Muse: só leitura do DOM, na sessão do
     // perfil da aba, sem enviar nada para fora. Sem avatar, fica o favicon.
     private fun probeAvatar(tab: TabState?) {
+        probeAssistantName(tab)
         if (tab == null || tab.isPrivate || !Store.isMuseUrl(tab.url)) return
         val wv = webViews[tab.id] ?: return
         wv.evaluateJavascript(AVATAR_PROBE_JS) { raw ->
@@ -466,6 +523,24 @@ class MainActivity : Activity() {
                 val icon = Store.chooseAvatarCandidate(candidates, tab.url)
                 if (icon != null && icon != tab.icon) { tab.icon = icon; save(); loadIconBitmap(icon); refreshTabs() }
             } catch (_: Exception) { /* página ainda carregando: tenta no próximo ciclo */ }
+        }
+    }
+    // Nome do agente no cabeçalho da página do Muse (Mirajane, Freya…):
+    // o título da página é genérico, então lê os textos curtos visíveis no
+    // topo/centro, perto do avatar. Só leitura do DOM, nada sai do aparelho.
+    private fun probeAssistantName(tab: TabState?) {
+        if (tab == null || !Store.isMuseUrl(tab.url)) return
+        val wv = webViews[tab.id] ?: return
+        wv.evaluateJavascript(ASSISTANT_NAME_JS) { raw ->
+            try {
+                val arr = JSONArray(raw?.let { org.json.JSONTokener(it).nextValue() as? String } ?: "[]")
+                val candidates = (0 until arr.length()).map { arr.optString(it) }
+                val name = Store.chooseAssistantName(candidates, tab.url)
+                if (name != null && name != tab.assistantName) {
+                    tab.assistantName = name; tab.title = name
+                    save(); refreshTabs()
+                }
+            } catch (_: Exception) { /* página ainda carregando: próximo ciclo */ }
         }
     }
     private fun loadIconBitmap(url: String) {
@@ -1593,14 +1668,15 @@ class MainActivity : Activity() {
                 setTitle(name); setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
                 CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
+                currentWeb()?.settings?.userAgentString?.let { addRequestHeader("User-Agent", it) }
             }
             (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
             toast("Baixando $name")
         } catch (e: Exception) { toast("Não foi possível baixar: ${e.message}") }
     }
     private fun versionName(): String = try {
-        packageManager.getPackageInfo(packageName, 0).versionName ?: "0.3.14"
-    } catch (_: Exception) { "0.3.14" }
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "0.3.15"
+    } catch (_: Exception) { "0.3.15" }
     private fun checkUpdate() {
         toast("Verificando atualização…")
         thread {
@@ -1640,6 +1716,8 @@ class MainActivity : Activity() {
     }
     override fun onPause() { super.onPause(); save(); CookieManager.getInstance().flush() }
     override fun onDestroy() {
+        filePathCallback?.onReceiveValue(null); filePathCallback = null
+        pendingPermissionRequest?.deny(); pendingPermissionRequest = null
         avatarHandler.removeCallbacks(avatarRunnable)
         if (store.settings.clearHistoryOnExit) { store.clearAllHistory(); save() }
         super.onDestroy()
@@ -1649,7 +1727,144 @@ class MainActivity : Activity() {
         if (wv != null && wv.canGoBack()) wv.goBack() else super.onBackPressed()
     }
 
+    // ---- Seletor de arquivos / permissões de mídia ----
+    private fun buildFileChooserIntent(params: FileChooserParams): Intent {
+        val accept = params.acceptTypes.orEmpty()
+            .flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }
+        val wantsImage = accept.isEmpty() || accept.any {
+            it == "*/*" || it.startsWith("image/") || it.startsWith(".") &&
+                it.lowercase() in setOf(".png", ".jpg", ".jpeg", ".gif", ".webp") }
+        val wantsVideo = accept.any { it.startsWith("video/") }
+        val mimeTypes = accept.filter { it.contains('/') }.toTypedArray()
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (mimeTypes.size == 1) mimeTypes[0] else "*/*"
+            if (mimeTypes.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
+            if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        val extras = mutableListOf<Intent>()
+        if (wantsImage || params.isCaptureEnabled) cameraIntent()?.let { extras.add(it) }
+        if (wantsVideo) try {
+            extras.add(Intent(MediaStore.ACTION_VIDEO_CAPTURE))
+        } catch (_: Exception) { }
+        // Galeria de fotos como caminho direto, além de Arquivos.
+        if (wantsImage) extras.add(Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE); type = "image/*"
+            if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        })
+        return Intent.createChooser(pick, "Escolher arquivo").apply {
+            if (extras.isNotEmpty())
+                putExtra(Intent.EXTRA_INITIAL_INTENTS, extras.toTypedArray())
+        }
+    }
+    private fun cameraIntent(): Intent? = try {
+        val dir = File(cacheDir, "camera").apply { mkdirs() }
+        val file = File.createTempFile("orion-foto-", ".jpg", dir)
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        cameraPhotoFile = file; cameraPhotoUri = uri
+        Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    } catch (_: Exception) { cameraPhotoFile = null; cameraPhotoUri = null; null }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_FILE_CHOOSER) return
+        val callback = filePathCallback; filePathCallback = null
+        var results: Array<Uri>? = null
+        if (resultCode == RESULT_OK) {
+            results = try { FileChooserParams.parseResult(resultCode, data) }
+                      catch (_: Exception) { null }
+            if (results.isNullOrEmpty()) {
+                // Foto da câmera: resultado vem sem data, arquivo no EXTRA_OUTPUT.
+                val photo = cameraPhotoFile
+                if (photo != null && photo.exists() && photo.length() > 0)
+                    results = arrayOf(cameraPhotoUri!!)
+            }
+        }
+        if (results.isNullOrEmpty()) { // cancelou: limpa callback e a foto vazia
+            cameraPhotoFile?.takeIf { it.length() == 0L }?.delete()
+            callback?.onReceiveValue(null)
+        } else callback?.onReceiveValue(results)
+        cameraPhotoUri = null; cameraPhotoFile = null
+    }
+
+    private var androidPermissionCallback: ((Boolean) -> Unit)? = null
+    private fun requestAndroidPermissions(perms: Array<String>, done: (Boolean) -> Unit) {
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty() || Build.VERSION.SDK_INT < 23) { done(true); return }
+        androidPermissionCallback = done
+        requestPermissions(missing.toTypedArray(), REQUEST_ANDROID_PERMISSIONS)
+    }
+    override fun onRequestPermissionsResult(requestCode: Int,
+            permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_ANDROID_PERMISSIONS) return
+        val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+        androidPermissionCallback?.invoke(granted); androidPermissionCallback = null
+        // Permissão de mídia do site que estava aguardando a do Android.
+        pendingPermissionRequest?.let { req ->
+            pendingPermissionRequest = null
+            val ok = req.resources.filter { res ->
+                when (res) {
+                    PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+                            PackageManager.PERMISSION_GRANTED
+                    PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED
+                    else -> true
+                } }.toTypedArray()
+            if (ok.isEmpty()) req.deny() else req.grant(ok)
+        }
+    }
+    private fun grantSitePermission(req: PermissionRequest) {
+        val needed = mutableListOf<String>()
+        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE in req.resources)
+            needed.add(Manifest.permission.CAMERA)
+        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in req.resources)
+            needed.add(Manifest.permission.RECORD_AUDIO)
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty() || Build.VERSION.SDK_INT < 23) { req.grant(req.resources); return }
+        // Sem a permissão Android real, conceder no WebView não basta:
+        // getUserMedia falha. Pede ao sistema e concede no retorno.
+        pendingPermissionRequest?.deny()
+        pendingPermissionRequest = req
+        requestPermissions(missing.toTypedArray(), REQUEST_ANDROID_PERMISSIONS)
+    }
+
     companion object {
+        private const val REQUEST_FILE_CHOOSER = 4101
+        private const val REQUEST_ANDROID_PERMISSIONS = 4102
+        // Candidatos a nome do agente: textos curtos visíveis no topo da
+        // página, perto do centro (onde fica avatar + nome), mais alt/title
+        // de imagens do cabeçalho. Ordenados por proximidade do centro/topo.
+        private const val ASSISTANT_NAME_JS = "(function(){try{var out=[];var seen={};" +
+            "function add(t,score){t=(t||'').trim().replace(/\\s+/g,' ');" +
+            "if(t.length<2||t.length>40||seen[t])return;seen[t]=1;out.push([score,t]);}" +
+            "var W=window.innerWidth||360;" +
+            "var els=document.querySelectorAll('header *,nav *,[role=banner] *,h1,h2,img');" +
+            "for(var i=0;i<els.length&&i<400;i++){var el=els[i];" +
+            "var r=el.getBoundingClientRect?el.getBoundingClientRect():null;if(!r)continue;" +
+            "if(r.width<24||r.width>300||r.height<10||r.height>70)continue;" +
+            "if(r.top<-10||r.top>260)continue;" +
+            "var cx=r.left+r.width/2;var centerDist=Math.abs(cx-W/2)/W;" +
+            "if(centerDist>0.38)continue;" +
+            "var score=centerDist*2+(r.top/260);" +
+            "if(el.tagName==='IMG'){add(el.alt,score);add(el.title,score+0.1);continue;}" +
+            "if(el.childElementCount>0)continue;" +
+            "var tag=(el.tagName||'').toLowerCase();" +
+            "if(tag==='button'||tag==='a'||tag==='input'||tag==='textarea')continue;" +
+            "add(el.innerText||el.textContent,score);}" +
+            "out.sort(function(a,b){return a[0]-b[0];});" +
+            "return JSON.stringify(out.slice(0,30).map(function(x){return x[1];}));" +
+            "}catch(e){return '[]';}})()"
         // Coleta metadados das imagens da página do Muse para Store.chooseAvatarCandidate.
         private const val AVATAR_PROBE_JS = "(function(){try{var out=[];var imgs=document.images||[];" +
             "for(var i=0;i<imgs.length&&out.length<80;i++){var img=imgs[i];" +

@@ -461,25 +461,57 @@ class Store {
             val host = try { java.net.URI(url ?: "").host?.lowercase() } catch (_: Exception) { null } ?: return false
             return host == "muse.ai" || host.endsWith(".muse.ai")
         }
+        // Textos genéricos/de UI que nunca são o nome do agente.
+        private val GENERIC_AGENT_TEXTS = setOf(
+            "muse", "meta", "conversa", "nova aba", "aba privada", "mensagem",
+            "your personal ai agent from meta", "your personal ai agent",
+            "personal ai agent", "ai agent", "agente de ia", "assistente",
+            "buscar", "pesquisar", "search", "menu", "início", "inicio",
+            "home", "configurações", "configuracoes", "settings", "perfil",
+            "profile", "entrar", "login", "sign in", "sair", "voltar",
+            "fechar", "cancelar", "enviar", "send", "online", "digitando")
+        /** Limpa e valida um candidato a nome do agente vindo do cabeçalho
+         *  da página do Muse. Null = genérico, UI ou implausível. */
+        fun sanitizeAssistantName(raw: String?): String? {
+            var clean = raw?.trim().orEmpty()
+                .lineSequence().firstOrNull()?.trim().orEmpty()
+            clean = clean.replace(Regex("(?i)^muse\\s*[—–|:-]\\s*"), "")
+                .replace(Regex("\\s+"), " ").trim(' ', '·', '•', '-', '—', '|')
+            if (clean.length !in 2..40) return null
+            if (clean.lowercase() in GENERIC_AGENT_TEXTS) return null
+            if (clean.contains("personal ai", true) ||
+                clean.contains("from meta", true)) return null
+            // Nome de agente: 1 a 3 palavras, letras/espaço/hífen/apóstrofo.
+            if (clean.split(' ').size > 3) return null
+            if (!clean.all { it.isLetter() || it == ' ' || it == '-' || it == '\'' })
+                return null
+            if (clean.none { it.isLetter() }) return null
+            return clean
+        }
+        /** Primeiro candidato válido (o JS já devolve em ordem de
+         *  probabilidade: cabeçalho, centro, perto do avatar). */
+        fun chooseAssistantName(candidates: List<String>, pageUrl: String?): String? {
+            if (!isMuseUrl(pageUrl)) return null
+            return candidates.take(40).firstNotNullOfOrNull { sanitizeAssistantName(it) }
+        }
         /** Nome da IA a partir do título da página do Muse
-         *  ("Conversa — Mirajane" -> "Mirajane"). Null se não der para saber. */
+         *  ("Conversa — Mirajane" -> "Mirajane"). Null se não der para saber.
+         *  O título genérico ("Your Personal AI Agent from Meta") é rejeitado. */
         fun assistantNameFromTitle(title: String?, pageUrl: String?): String? {
             if (!isMuseUrl(pageUrl)) return null
             val t = title?.trim().orEmpty()
             if (t.isEmpty()) return null
             val parts = t.split(" — ", " – ", " | ", " - ").map { it.trim() }.filter { it.isNotEmpty() }
-            val candidate = when {
-                parts.size >= 2 -> parts.last()
-                else -> return null
-            }
-            val clean = candidate.replace(Regex("(?i)^muse\\s*"), "").trim().take(40)
-            if (clean.isEmpty() || clean.equals("Muse", true) ||
-                clean.equals("Conversa", true) || clean.length > 40) return null
-            return clean
+            if (parts.size < 2) return null
+            // Tenta da última parte para a primeira ("Mirajane — Muse" e
+            // "Conversa — Mirajane" funcionam; genérico é descartado).
+            return chooseAssistantName(parts.reversed(), pageUrl)
         }
-        /** Título exibido na aba: no Muse, o nome da IA identifica a conta. */
+        /** Título exibido na aba: no Muse, o nome da IA identifica a conta;
+         *  sem nome coletado ainda, "Muse" — nunca o título genérico. */
         fun tabDisplayTitle(t: TabState): String = when {
             isMuseUrl(t.url) && !t.assistantName.isNullOrBlank() -> t.assistantName!!
+            isMuseUrl(t.url) -> "Muse"
             t.isPrivate && (t.title.isBlank() || t.title == "Nova aba") -> "Aba privada"
             t.title.isBlank() || t.title == "about:blank" -> "Nova aba"
             else -> t.title
