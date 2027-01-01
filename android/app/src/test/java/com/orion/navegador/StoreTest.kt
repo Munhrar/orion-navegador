@@ -236,6 +236,32 @@ class StoreTest {
         s.setTabProfile(tab.id, s.createProfile("B", 0).id)
         assertEquals(null, tab.assistantName) // outra conta, outro nome
     }
+    @Test fun nomeDoAgenteDoCabecalho0315() {
+        // Título genérico nunca vira nome nem título da aba.
+        assertEquals(null, Store.assistantNameFromTitle(
+            "Your Personal AI Agent from Meta", "https://muse.ai/"))
+        assertEquals(null, Store.assistantNameFromTitle(
+            "Muse — Your Personal AI Agent from Meta", "https://muse.ai/"))
+        assertEquals("Freya", Store.assistantNameFromTitle(
+            "Freya — Muse", "https://muse.ai/"))
+        // Candidatos do cabeçalho: genéricos/UI fora, nome do agente fica.
+        assertEquals("Mirajane", Store.chooseAssistantName(
+            listOf("Mensagem", "Your Personal AI Agent from Meta", "Mirajane"),
+            "https://muse.ai/"))
+        assertEquals("Freya", Store.chooseAssistantName(
+            listOf("Freya"), "https://muse.ai/"))
+        assertEquals(null, Store.chooseAssistantName(
+            listOf("Muse", "Menu", "Buscar"), "https://muse.ai/"))
+        assertEquals(null, Store.sanitizeAssistantName("Nome Muito Longo Demais Para Ser Agente"))
+        // Sem nome coletado ainda: aba mostra "Muse", não o título genérico.
+        val s = Store(); val p = s.createProfile("A", 0)
+        val tab = s.newTab(p.id, "https://muse.ai")
+        tab.title = "Your Personal AI Agent from Meta"
+        assertEquals("Muse", Store.tabDisplayTitle(tab))
+        tab.assistantName = "Mirajane"
+        assertEquals("Mirajane", Store.tabDisplayTitle(tab))
+        assertTrue(Store.isNewer("v0.3.15", "0.3.14"))
+    }
     @Test fun configuracoes0313() {
         val s = Store(); s.createProfile("A", 0)
         s.settings.warpOnStart = true
