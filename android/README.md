@@ -188,3 +188,19 @@ organização de navegação inspirada no **Vivaldi Android**. Conceitos
 apenas, com identidade Orion própria — sem cópia de código, ícones,
 textos ou marca. E-mail protegido e proteção em outros apps dependem de
 serviço/VPN de terceiros e ficaram fora, por decisão do Daniel.
+
+## v0.3.15 — seletor de arquivos e nome do agente
+
+- **Seletor de arquivos do WebView** (`onShowFileChooser`): o + ao lado de
+  Mensagem no muse.ai (e qualquer `<input type=file>`) agora abre o seletor
+  do sistema — arquivos múltiplos, galeria e câmera (foto via FileProvider
+  em cache). Cancelar limpa o callback; abrir outro cancela o anterior.
+  Sem isso o toque não fazia nada (causa do relato de 31/12/2026).
+- **Permissões de mídia de verdade:** câmera/microfone/localização pedidos
+  pelo site só são concedidos após a permissão Android correspondente
+  (`CAMERA`/`RECORD_AUDIO`/localização), com diálogo do Orion antes.
+  Download continua pelo DownloadManager, agora com User-Agent da aba.
+- **Aba Muse com o nome do agente** (Mirajane, Freya…): coletado dos textos
+  do cabeçalho da página, perto do avatar, porque o título da página é
+  genérico ("Your Personal AI Agent from Meta"). Candidatos genéricos/de UI
+  são rejeitados; sem nome ainda, a aba mostra "Muse".
