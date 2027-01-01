@@ -398,12 +398,13 @@ check('interface: find oculto de verdade, gaveta fora do cabeçalho, nova aba ce
   assert.ok(html.indexOf('id="drawer"') > html.indexOf('</header>'));
   assert.ok(nt.includes('text-align: center'));
   assert.ok(nt.includes('margin: 34px auto 0'));
-  // Fundo contínuo: painel ao lado da nova aba usa o mesmo gradiente Orion, sem faixa de outra cor
-  const grad = 'radial-gradient(900px 500px at 50% -10%, #3b2166, #171221 60%)';
-  assert.ok(nt.includes(grad));
-  for (const f of ['panel-reserved.html', 'panel-offline.html']) {
+  // Fundo único: qualquer aba/painel interno mesma cor sólida, sem diferença/faixa
+  assert.ok(nt.includes('background: #171221;'));
+  assert.ok(nt.includes('background: #f4f1fb;'));
+  for (const f of ['panel-reserved.html', 'panel-offline.html', 'error.html']) {
     const p = fs.readFileSync(new URL('../src/renderer/' + f, import.meta.url), 'utf8');
-    assert.ok(p.includes(grad), f + ' sem fundo contínuo Orion');
+    assert.ok(p.includes('background:#171221') || p.includes('background: #171221;'), f + ' sem fundo único Orion');
+    assert.ok(!p.includes('radial-gradient'), f + ' com gradiente que cria faixa');
     assert.ok(!p.includes('#17102b'), f + ' com cor de fundo divergente');
   }
 });
