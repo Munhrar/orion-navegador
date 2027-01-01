@@ -577,7 +577,7 @@ function probePanel(url, timeoutMs = 1500) {
 }
 function showPanelOffline(panel, view) {
   const file = path.join(__dirname, '..', 'renderer', 'panel-offline.html');
-  view.webContents.loadFile(file, { query: { name: panel.name } }).catch(() => {});
+  view.webContents.loadFile(file, { query: { name: panel.name, theme: store.state.settings.theme } }).catch(() => {});
 }
 async function loadPanelUrl(panel, view) {
   const ok = await probePanel(panel.url);
@@ -627,7 +627,7 @@ function openPanel(panelId) {
       if (/^https?:/i.test(url)) { const p = globalActiveTab().profile; const t = store.addTab(p.id, url); activateTab(p.id, t.id); }
       return { action: 'deny' };
     });
-    if (panel.kind === 'reserved') view.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'panel-reserved.html'), { query: { name: panel.name } }).catch(() => {});
+    if (panel.kind === 'reserved') view.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'panel-reserved.html'), { query: { name: panel.name, theme: store.state.settings.theme } }).catch(() => {});
     else if (panel.kind === 'file') view.webContents.loadFile(path.join(ROOT, panel.file)).catch(() => showPanelOffline(panel, view));
     else loadPanelUrl(panel, view);
   }
