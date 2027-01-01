@@ -66,6 +66,7 @@ button:disabled { opacity: .35; cursor: default; }
 .panel-btn:hover { background: #3a2866; }
 .panel-icon { display: flex; line-height: 1; }
 .panel-icon svg { width: 21px; height: 21px; }
+.panel-icon img.panel-orion-icon { width: 24px; height: 24px; border-radius: 6px; display: block; }
 .panel-btn.active { background: #46307a; border-color: #f97316; }
 .panel-btn.reserved { opacity: .75; }
 #toolbar { position: fixed; left: 0; bottom: 8px; width: 44px; padding: 0 6px; box-sizing: border-box;
@@ -208,7 +209,9 @@ body.settings-mode #drawer, body.settings-mode #main-menu { display: none !impor
 @media (max-width: 900px) { #settings-page { grid-template-columns: 220px 1fr; }
   .settings-body { padding: 24px 18px; } }
 /* Menu … (três pontinhos) */
-#main-menu-btn { font-size: 22px; font-weight: 800; line-height: 1; padding: 4px 14px; }
+#main-menu-btn { flex: none; width: 34px; height: 34px; min-width: 34px; min-height: 34px;
+  padding: 0; border-radius: 9px; font-size: 18px; font-weight: 800; line-height: 1;
+  display: flex; align-items: center; justify-content: center; }
 .menu-head { color: #ffb37a; font-size: 12px; font-weight: 800; text-transform: uppercase;
   letter-spacing: .08em; padding: 12px 12px 3px; border-top: 1px solid #57407f; margin-top: 4px; }
 .menu-head:first-child { border-top: 0; margin-top: 0; padding-top: 6px; }
