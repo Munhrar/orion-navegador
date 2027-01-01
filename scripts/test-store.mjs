@@ -398,6 +398,14 @@ check('interface: find oculto de verdade, gaveta fora do cabeçalho, nova aba ce
   assert.ok(html.indexOf('id="drawer"') > html.indexOf('</header>'));
   assert.ok(nt.includes('text-align: center'));
   assert.ok(nt.includes('margin: 34px auto 0'));
+  // Fundo contínuo: painel ao lado da nova aba usa o mesmo gradiente Orion, sem faixa de outra cor
+  const grad = 'radial-gradient(900px 500px at 50% -10%, #3b2166, #171221 60%)';
+  assert.ok(nt.includes(grad));
+  for (const f of ['panel-reserved.html', 'panel-offline.html']) {
+    const p = fs.readFileSync(new URL('../src/renderer/' + f, import.meta.url), 'utf8');
+    assert.ok(p.includes(grad), f + ' sem fundo contínuo Orion');
+    assert.ok(!p.includes('#17102b'), f + ' com cor de fundo divergente');
+  }
 });
 console.log(`\nTotal com layout da barra lateral: ${n} testes passaram`);
 
@@ -524,6 +532,9 @@ check('menu … no cabeçalho (sem Arquivo/Ajuda), só itens que funcionam', () 
     'sem botões Arquivo/Ajuda no cabeçalho');
   assert.ok(html.includes('id="main-menu-btn"') && html.includes('>…</button>'),
     'botão … (três pontinhos) no cabeçalho');
+  const css = fs.readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
+  assert.ok(/#main-menu-btn \{[^}]*width: 34px; height: 34px; min-width: 34px; min-height: 34px;[^}]*padding: 0;/.test(css),
+    'botão … 34×34, proporcional aos demais botões da barra (não gigante)');
   for (const label of ['Nova guia', 'Nova janela', 'Nova janela privativa', '★ Favoritos',
     '🕘 Histórico', '⬇ Downloads', '🧩 Extensões',
     'Excluir dados de navegação', 'Imprimir…', 'Traduzir esta página', 'Tela dividida',
@@ -722,7 +733,7 @@ check('× em aba fecha aba; × em perfil FECHA perfil; excluir é separado e con
   assert.ok(app.includes('window.orion.deleteProfile(editingId)'), 'confirmar exclui de verdade');
   // Último perfil: aviso claro e trava em todas as camadas
   assert.ok(app.includes('É preciso manter um perfil'), 'aviso de manter um perfil');
-  assert.ok(app.includes('Fechar perfil ' + "' + p.name + ' e o Orion"), '× do único perfil fecha perfil e Orion');
+  assert.ok(app.includes('o Orion continua aberto'), '× do perfil não fecha o Orion');
   assert.ok(app.includes('editingProfileCount <= 1'), 'modal trava o último perfil');
   assert.ok(main.includes('store.state.profiles.length <= 1'), 'IPC trava o último perfil');
   assert.ok(main.includes("'Excluir perfil…'"), 'menu do perfil tem Excluir perfil');
@@ -1024,8 +1035,15 @@ check('refino 0.3.9: submenu, × da aba, lateral Brave', () => {
   assert.ok(app.includes("const b = el('div', 'tab'"), 'aba não é button arrastável');
   assert.ok(app.includes("const close = el('button', 'close', '×')")
     && app.includes('bindPressAction(close,'), '× da aba é botão de verdade e fecha');
-  for (const id of ['merlin', 'pdf', 'curriculos'])
-    assert.ok(app.includes(id + ': \'<svg'), 'ícone Orion: ' + id);
+  // 0.3.16: Merlin mantém marca própria; demais painéis = ícone oficial Orion.
+  assert.ok(app.includes("merlin: '<svg"), 'Merlin mantém marca Merlin');
+  assert.ok(!app.includes("pdf: '<svg") && !app.includes("curriculos: '<svg"),
+    'pdf/currículos sem glifo próprio');
+  assert.ok(app.includes("img.src = 'icon.png'"), 'demais painéis com identidade Orion oficial');
+  const icon = fs.readFileSync(new URL('../src/renderer/icon.png', import.meta.url));
+  const brand = fs.readFileSync(new URL('../brand/orion-navegador-icon-128.png', import.meta.url));
+  assert.ok(icon.equals(brand), 'icon.png é o ícone oficial de brand/');
+  assert.ok(app.includes('b.title = p.name'), 'tooltip com nome do painel mantido');
 });
 
 check('0.3.10: clique real no ×, última aba/perfil, atalho garantido, Configurações direto', () => {
@@ -1090,9 +1108,16 @@ check('0.3.10: clique real no ×, última aba/perfil, atalho garantido, Configur
   assert.equal(back2.state.profiles[0].open, true, 'perfil reabre na próxima abertura');
   assert.equal(back2.state.profiles[0].history.length, 1, 'dados preservados');
   fs.rmSync(dir, { recursive: true, force: true });
-  assert.ok(main.includes('function quitIfNoOpenTabs()')
-    && main.includes('else if (quitIfNoOpenTabs()) return;'),
-    'sem aba aberta, o Orion fecha');
+  assert.ok(main.includes('function ensureOpenTab(') && !main.includes('quitIfNoOpenTabs'),
+    'fechar aba/perfil nunca fecha o Orion: abre nova guia');
+  // Simula o fallback: última aba fechada -> nova guia no mesmo perfil.
+  const st2 = new Store(file);
+  const prof2 = st2.state.profiles[0];
+  st2.closeTab(prof2.id, prof2.tabs[0].id);
+  assert.equal(st2.openTabs().length, 0);
+  st2.reopenProfile(prof2.id);
+  if (!prof2.tabs.length) st2.addTab(prof2.id);
+  assert.equal(st2.openTabs().length, 1, 'nova guia aberta, app continua');
   // Atalho garantido e único, em todos os estados da área de trabalho.
   const { desktopShortcutPlan } = createRequire(import.meta.url)('../src/main/lib.js');
   const base = { platform: 'win32', packaged: true,
@@ -1212,16 +1237,15 @@ check('0.3.11: privacidade, aparência, sistema, extensões, ícones e MIT', () 
     assert.ok(app.includes(trecho), 'configurações: ' + trecho);
   assert.ok(css.includes('body.theme-light') && css.includes('body.density-compact')
     && css.includes('body.no-sidebar') && css.includes('--font-scale'), 'aparência no CSS');
-  // Barra lateral: marca real do Merlin + PDF/Currículos fiéis, com tooltip.
-  assert.ok(app.includes('merlin-driver-icon.svg'), 'Merlin usa a marca real do projeto');
+  // Barra lateral (0.3.16): Merlin com marca real; demais painéis com
+  // ícone oficial Orion, identificados pelo tooltip.
   assert.ok(app.includes('M312 692 V362 L512 578 L712 362 V692'), 'M real do Merlin');
-  assert.ok(app.includes('>PDF</text>'), 'PDF Edit identificado');
-  assert.ok(app.includes('Criador de Currículos: folha com foto'), 'Currículos identificado');
+  assert.ok(app.includes("img.src = 'icon.png'"), 'demais painéis: identidade Orion oficial');
   assert.ok(app.includes("b.title = p.name"), 'tooltip com o nome do serviço');
   // Licença MIT de verdade, criador e versão.
   assert.ok(license.startsWith('MIT License'));
   assert.ok(license.includes('Copyright (c) 2026 Daniel (Munhrar)'));
   assert.equal(pkg.license, 'MIT');
-  assert.equal(pkg.version, '0.3.11');
+  assert.equal(pkg.version, '0.3.16');
   assert.ok(pkg.build.files.includes('LICENSE'), 'licença vai no pacote');
 });
