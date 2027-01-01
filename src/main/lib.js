@@ -285,6 +285,9 @@ function pickTabIcon(tab) {
   if (!tab) return null;
   return sanitizeIconUrl(tab.icon) || sanitizeIconUrl(tab.favicon) || null;
 }
+const GENERIC_NAME=/^(muse|mensagem|menu|nova conversa|your personal ai agent.*|personal ai agent.*|meta ai|início|inicio|buscar|configurações|configuracoes)$/i;
+function sanitizeAssistantName(v){const s=String(v||'').trim().replace(/\s+/g,' ');if(!s||s.length>40||GENERIC_NAME.test(s))return null;const w=s.split(' ');if(w.length>3||!w.every(x=>/^[\p{L}][\p{L}'-]*$/u.test(x)))return null;return s;}
+function chooseAssistantName(texts){for(const t of texts||[]){const n=sanitizeAssistantName(t);if(n)return n;}return null;}
 // Script executado NA página do Muse (só leitura do DOM, nada é enviado para fora):
 // coleta metadados das imagens para chooseAvatarCandidate decidir no processo principal.
 const AVATAR_PROBE_SCRIPT = `(function () {
@@ -310,8 +313,10 @@ const AVATAR_PROBE_SCRIPT = `(function () {
         naturalWidth: img.naturalWidth || 0, inHeader: inHeader,
         rounded: /50%|999|100%/.test(radius) });
     }
-    return out;
-  } catch (e) { return []; }
+    var texts=[];var els=document.querySelectorAll('header *,[role=banner] *,h1,h2');
+    for(var j=0;j<els.length&&texts.length<60;j++){var tx=(els[j].innerText||'').trim();if(tx&&tx.length<=40&&tx.indexOf('\n')<0)texts.push(tx);}
+    return {images:out,texts:texts};
+  } catch (e) { return {images:[],texts:[]}; }
 })()`;
 
 
@@ -364,7 +369,11 @@ function duplicateDesktopShortcuts({ platform, exePath, userDesktop, publicDeskt
   return [pub, user];
 }
 
-module.exports = { webStoreSearchUrl, SEARCH_ENGINES, searchUrl, SECURE_DNS_SERVERS, secureDnsConfig, registrableDomain, isThirdPartyRequest, duplicateDesktopShortcuts, desktopShortcutPlan, computeLayout, chromeUserAgent, chromeClientHints, chromeMajor, sanitizeIconUrl, isMuseUrl, chooseAvatarCandidate, pickTabIcon, AVATAR_PROBE_SCRIPT, TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, detectStoreExtension, storeBanner, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };
+const TRACKING_PARAMS=/^(utm_|fbclid$|gclid$|dclid$|msclkid$|mc_cid$|mc_eid$|igshid$|yclid$|_hsenc$|_hsmi$|vero_id$|wickedid$)/i;
+function stripTrackingParams(url){try{const u=new URL(url);let changed=false;for(const k of [...u.searchParams.keys()])if(TRACKING_PARAMS.test(k)){u.searchParams.delete(k);changed=true;}return changed?u.toString():url;}catch{return url;}}
+function isLocalHost(h){return h==='localhost'||h.endsWith('.local')||/^127\./.test(h)||/^192\.168\./.test(h)||/^10\./.test(h)||/^172\.(1[6-9]|2\d|3[01])\./.test(h)||h==='::1';}
+function httpsUpgrade(url){try{const u=new URL(url);if(u.protocol!=='http:'||isLocalHost(u.hostname))return url;u.protocol='https:';return u.toString();}catch{return url;}}
+module.exports = { stripTrackingParams, httpsUpgrade, isLocalHost, hostOf, webStoreSearchUrl, SEARCH_ENGINES, searchUrl, SECURE_DNS_SERVERS, secureDnsConfig, registrableDomain, isThirdPartyRequest, duplicateDesktopShortcuts, desktopShortcutPlan, computeLayout, chromeUserAgent, chromeClientHints, chromeMajor, sanitizeIconUrl, isMuseUrl, chooseAvatarCandidate, sanitizeAssistantName, chooseAssistantName, pickTabIcon, AVATAR_PROBE_SCRIPT, TRACKER_DOMAINS, isTrackerUrl, parseExtensionId, detectStoreExtension, storeBanner, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard, compareVersions };
 
 // Garantia do atalho (print da 0.3.9: instalou e não apareceu atalho):
 // ao abrir a versão instalada, sempre existe exatamente um atalho.

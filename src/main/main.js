@@ -6,9 +6,9 @@ const fs = require('fs');
 const http = require('http');
 const { Store, normalizeUrl, duplicateProfileCleanup, isProfileEmpty } = require('./store');
 const { isTrackerUrl, parseExtensionId, detectStoreExtension, WEBSTORE_URL, extractZip, uniqueFileName, clampZoom, shouldDiscard,
-  isMuseUrl, chooseAvatarCandidate, AVATAR_PROBE_SCRIPT, computeLayout,
+  isMuseUrl, chooseAvatarCandidate, chooseAssistantName, AVATAR_PROBE_SCRIPT, computeLayout,
   chromeUserAgent, chromeClientHints, chromeMajor, desktopShortcutPlan,
-  isThirdPartyRequest, secureDnsConfig, webStoreSearchUrl } = require('./lib');
+  isThirdPartyRequest, secureDnsConfig, webStoreSearchUrl, stripTrackingParams, httpsUpgrade, hostOf } = require('./lib');
 const { PANELS } = require('./panels');
 const { checkForUpdate, downloadUpdate, verifyInstaller, installKind, decideAutoUpdate, launchInstaller, CHECK_INTERVAL_MS, POSTPONE_MS } = require('./updater');
 
@@ -28,6 +28,7 @@ const views = new Map();       // tabId -> WebContentsView
 const panelViews = new Map();  // panelId -> WebContentsView (sob demanda)
 const configured = new Set();
 const downloadItems = new Map();
+const shieldCounts = new Map(); let readerData = null;
 
 const partitionOf = id => { const p = store && store.profile(id);
   return p && p.private ? 'privativo-' + id : 'persist:perfil-' + id; };
@@ -56,7 +57,7 @@ function alignClientHints(ses, profile) {
     }
     const p = profile && store ? store.profile(profile.id) : null;
     const priv = p && p.privacy;
-    if (priv && priv.doNotTrack) headers.DNT = '1';
+    if (priv && priv.doNotTrack) { headers.DNT = '1'; headers['Sec-GPC'] = '1'; }
     // Cookie de terceiro não sai: sub-recurso/iframe de outro domínio sem
     // o cabeçalho Cookie. Navegação principal nunca é tocada (login/redirect).
     if (priv && priv.blockThirdPartyCookies && details.resourceType !== 'mainFrame'
@@ -93,8 +94,18 @@ function configureSession(profile) {
   ses.setPermissionCheckHandler((_wc, permission) => permission === 'clipboard-sanitized-write');
   // Bloqueio básico de rastreadores (lista embutida), desligável por perfil.
   ses.webRequest.onBeforeRequest((details, cb) => {
-    const p = store.profile(profile.id);
-    cb({ cancel: !!(p && p.trackerBlocking && isTrackerUrl(details.url)) });
+    const p = store.profile(profile.id); const priv = p && p.privacy;
+    if (details.resourceType === 'mainFrame' && priv) {
+      let url = details.url;
+      if (priv.stripTracking) url = stripTrackingParams(url);
+      if (priv.forceHttps) url = httpsUpgrade(url);
+      if (url !== details.url) return cb({ redirectURL: url });
+    }
+    const refHost = hostOf(details.referrer);
+    const excepted = p && (p.shieldExceptions || []).includes(refHost);
+    const block = !!(p && p.trackerBlocking && !excepted && isTrackerUrl(details.url));
+    if (block && details.webContentsId) shieldCounts.set(details.webContentsId, (shieldCounts.get(details.webContentsId)||0)+1);
+    cb({ cancel: block });
   });
   // Cookie de terceiro não entra: Set-Cookie de sub-recurso/iframe de outro
   // domínio é removido quando o perfil pede (Configurações > Privacidade).
@@ -180,6 +191,11 @@ function publicState() {
     zoom: tab ? tab.zoom || 1 : 1,
     isBookmarked: !!(tab && p.bookmarks.some(b => b.url === tab.url)),
     bookmarks: p.bookmarks, history: p.history.slice(0, 100),
+    notes: p.notes||[], readingList: p.readingList||[], closedTabs: p.closedTabs||[],
+    isReading: !!(tab && (p.readingList||[]).some(x=>x.url===tab.url)),
+    shield: tab ? { host: hostOf(tab.url), blocked: view?shieldCounts.get(view.webContents.id)||0:0,
+      excepted: (p.shieldExceptions||[]).includes(hostOf(tab.url)), https: /^https:/i.test(tab.url||'') } : null,
+    muted: !!(view && view.webContents.isAudioMuted()), reader: readerData,
     downloads: store.state.downloads.slice(0, 50).map(({ path: _p, ...d }) => d),
     extensions: p.extensions.map(({ path: _p, ...e }) => e), trackerBlocking: p.trackerBlocking,
     privacy: p.privacy, autoUpdate: store.state.update.autoUpdate !== false,
@@ -258,7 +274,7 @@ function scheduleLayout() {
   setImmediate(() => { layoutQueued = false; layout(); });
 }
 
-const DRAWERS = ['bookmarks', 'history', 'downloads', 'extensions', 'settings'];
+const DRAWERS = ['bookmarks', 'history', 'downloads', 'extensions', 'settings', 'notes', 'reading', 'reader', 'shield'];
 // Gaveta em WebContentsView própria (mesmo renderer, modo gaveta): abrir não
 // expande o cabeçalho nem empurra a barra superior — só ocupa a faixa ao
 // lado da página, como os painéis Orion.
@@ -364,13 +380,15 @@ function probeAvatar(tab) {
   if (!view || avatarProbing.has(tab.id) || !isMuseUrl(view.webContents.getURL())) return;
   avatarProbing.add(tab.id);
   view.webContents.executeJavaScript(AVATAR_PROBE_SCRIPT, true)
-    .then(candidates => {
+    .then(result => {
       const found = store.findTab(tab.id); if (!found) return;
-      const icon = chooseAvatarCandidate(candidates, view.webContents.getURL());
-      if (icon && icon !== found.tab.icon) {
-        store.updateTab(found.profile.id, tab.id, { icon });
-        pushState();
-      }
+      const images = Array.isArray(result) ? result : (result && result.images) || [];
+      const icon = chooseAvatarCandidate(images, view.webContents.getURL());
+      const name = chooseAssistantName(result && result.texts);
+      const patch = {};
+      if (icon && icon !== found.tab.icon) patch.icon = icon;
+      if (name && name !== found.tab.assistantName) patch.assistantName = name;
+      if (Object.keys(patch).length) { store.updateTab(found.profile.id, tab.id, patch); pushState(); }
     })
     .catch(() => {})
     .finally(() => avatarProbing.delete(tab.id));
@@ -397,7 +415,7 @@ function ensureView(profile, tab) {
     const found = store.findTab(tab.id); if (!found) return;
     const patch = { url: isNewTab ? 'about:blank' : url, title: isNewTab ? 'Nova aba' : (wc.getTitle() || tab.title) };
     // Saiu do Muse: avatar não vale mais para esta aba. Mudou de site: favicon antigo sai.
-    if (!isMuseUrl(url) && found.tab.icon) patch.icon = null;
+    if (!isMuseUrl(url)) { if(found.tab.icon)patch.icon=null; if(found.tab.assistantName)patch.assistantName=null; }
     try {
       if (new URL(found.tab.url).origin !== new URL(url).origin && found.tab.favicon) patch.favicon = null;
     } catch { /* about:blank etc. */ }
@@ -458,6 +476,7 @@ function ensureView(profile, tab) {
     const k = input.key.toLowerCase();
     if (mod && k === 't') { const owner = (store.findTab(tab.id) || {}).profile || profile;
       const t = store.addTab(owner.id); activateTab(owner.id, t.id); }
+    else if (mod && input.shift && k === 't') { const o=(store.findTab(tab.id)||{}).profile||profile; const t=store.restoreClosedTab(o.id); if(t)activateTab(o.id,t.id); }
     else if (mod && k === 'w') closeTab(tab.id);
     else if (mod && (k === 'l' || k === 'f' || k === 'd')) { win.webContents.focus(); win.webContents.send('ui:shortcut', k); }
     else if (k === 'escape' && findOpen) { _e.preventDefault(); win.webContents.focus(); win.webContents.send('ui:shortcut', 'escape'); }
@@ -1174,9 +1193,19 @@ function registerIpc() {
     const t = store.addTab(p.id); activateTab(p.id, t.id); return publicState(); });
   on('tab:close', ({ tabId }) => { closeTab(str(tabId, 64)); return publicState(); });
   on('tab:set', ({ tabId }) => { activateTab(null, str(tabId, 64)); return publicState(); });
-  on('nav:go', ({ input }) => {
+  on('nav:go', async ({ input }) => {
     const { profile: p, tab } = globalActiveTab();
     const url = normalizeUrl(str(input, 4096), store.state.settings.searchEngine);
+    // Outra conta Muse nunca herda login: se este perfil já tem aba Muse,
+    // oferece perfil novo isolado antes de navegar.
+    if (isMuseUrl(url) && !isMuseUrl(tab.url) && p.tabs.some(t=>t.id!==tab.id&&isMuseUrl(t.url))) {
+      const r=await dialog.showMessageBox(win,{type:'question',title:'Outra conta Muse?',
+        message:'Este perfil já tem uma aba Muse logada.',
+        detail:'Perfil novo abre isolado, sem herdar o login. Mesmo login usa a conta atual.',
+        buttons:['Perfil novo isolado','Mesmo login','Cancelar'],defaultId:0,cancelId:2}).catch(()=>({response:2}));
+      if(r.response===2) return publicState();
+      if(r.response===0){const np=store.addProfile('Muse',null);const nt=store.addTab(np.id,url);activateTab(np.id,nt.id);pushState();return publicState();}
+    }
     store.updateTab(p.id, tab.id, { url });
     loadTabUrl(activeView().webContents, p, { ...tab, url });
     return publicState();
@@ -1295,6 +1324,25 @@ function registerIpc() {
   on('menu:tab', ({ tabId }) => { tabContextMenu(str(tabId, 64)); return publicState(); });
   on('menu:group', ({ groupId }) => { groupContextMenu(str(groupId, 64)); return publicState(); });
   on('menu:profile', ({ id }) => { profileContextMenu(str(id, 64)); return publicState(); });
+  on('muse:new-account', () => { const p=store.addProfile('Muse', null); const t=store.addTab(p.id,'https://muse.ai'); activateTab(p.id,t.id); pushState(); return publicState(); });
+  on('tab:restore-closed', () => { const a=globalActiveTab(); const t=store.restoreClosedTab(a.profile.id); if(t)activateTab(a.profile.id,t.id); pushState(); return publicState(); });
+  on('note:add', ({text}) => { store.addNote(globalActiveTab().profile.id, str(text,5000)); pushState(); return publicState(); });
+  on('note:remove', ({id}) => { store.removeNote(globalActiveTab().profile.id, str(id,64)); pushState(); return publicState(); });
+  on('reading:toggle', () => { const a=globalActiveTab(); store.toggleReading(a.profile.id,a.tab.url,a.tab.title); pushState(); return publicState(); });
+  on('reading:remove', ({url}) => { store.removeReading(globalActiveTab().profile.id,str(url,4096)); pushState(); return publicState(); });
+  on('shield:toggle-site', () => { const a=globalActiveTab(); store.toggleShieldException(a.profile.id,hostOf(a.tab.url)); activeView().webContents.reload(); pushState(); return publicState(); });
+  on('site:clear-data', async () => { const a=globalActiveTab(); const origin=(()=>{try{return new URL(a.tab.url).origin}catch{return ''}})();
+    if(origin){ const ses=session.fromPartition(partitionOf(a.profile.id));
+      try{ const cookies=await ses.cookies.get({url:origin}); for(const c of cookies) await ses.cookies.remove(origin,c.name).catch(()=>{}); }catch{}
+      await comPrazo(ses.clearStorageData({origin,storages:['localstorage','indexdb','websql','serviceworkers','cachestorage']}),5000).catch(()=>{});
+      a.profile.history=a.profile.history.filter(h=>hostOf(h.url)!==hostOf(origin)); store.save(); }
+    pushState(); return publicState(); });
+  on('page:reader', async () => { const a=globalActiveTab();
+    try{ readerData=await activeView().webContents.executeJavaScript("(()=>{const a=document.querySelector('article')||document.querySelector('main')||document.body;const ps=[...a.querySelectorAll('p')].map(p=>p.innerText.trim()).filter(x=>x.length>40);return{title:document.title,url:location.href,text:(ps.length?ps.join('\\n\\n'):a.innerText).slice(0,60000)}})()"); }
+    catch{ readerData={title:a.tab.title,url:a.tab.url,text:'Não deu para extrair o texto desta página.'}; }
+    setDrawer('reader'); pushState(); return publicState(); });
+  on('page:pip', async () => { try{ await activeView().webContents.executeJavaScript("(async()=>{const v=document.querySelector('video');if(!v)throw new Error('sem vídeo');if(document.pictureInPictureElement)await document.exitPictureInPicture();else await v.requestPictureInPicture();})()"); }catch(e){ dialog.showMessageBox(win,{type:'info',title:'Vídeo flutuante',message:'Nenhum vídeo tocando nesta página para flutuar.'}).catch(()=>{}); } return publicState(); });
+  on('tab:mute', () => { const v=activeView(); v.webContents.setAudioMuted(!v.webContents.isAudioMuted()); pushState(); return publicState(); });
   on('app:new-window', () => { createWindow(); return publicState(); });
   on('app:new-private-window', () => { createWindow();
     const p = store.addPrivateProfile(); activateTab(p.id, p.activeTabId);

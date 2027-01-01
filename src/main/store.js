@@ -14,7 +14,7 @@ function newId() { return crypto.randomUUID().replace(/-/g, '').slice(0, 16); }
 // ficam abertas lado a lado, cada uma na sessão/login do seu perfil.
 function makeTab(url, profileId) {
   return { id: newId(), profileId: profileId || null, url: url || HOME, title: 'Nova aba', zoom: 1,
-    lastActiveAt: Date.now(), pinned: false, groupId: null, favicon: null, icon: null };
+    lastActiveAt: Date.now(), pinned: false, groupId: null, favicon: null, icon: null, assistantName: null };
 }
 function makeGroup(name, color) {
   return { id: newId(), name: String(name || 'Grupo').slice(0, 40),
@@ -85,14 +85,15 @@ function cleanStartupUrls(urls) {
 }
 const PERMISSION_KEYS = ['media', 'geolocation', 'notifications', 'clipboard-read', 'display-capture'];
 function defaultPrivacy() {
-  return { blockThirdPartyCookies: false, doNotTrack: false, clearOnProfileClose: false,
+  return { blockThirdPartyCookies: true, doNotTrack: true, forceHttps: true, stripTracking: true, clearOnProfileClose: false,
     permissions: Object.fromEntries(PERMISSION_KEYS.map(k => [k, 'ask'])) };
 }
 function cleanPrivacy(raw) {
   const d = defaultPrivacy();
   const r = raw && typeof raw === 'object' ? raw : {};
   const perms = r.permissions && typeof r.permissions === 'object' ? r.permissions : {};
-  return { blockThirdPartyCookies: !!r.blockThirdPartyCookies, doNotTrack: !!r.doNotTrack,
+  return { blockThirdPartyCookies: r.blockThirdPartyCookies !== false, doNotTrack: r.doNotTrack !== false,
+    forceHttps: r.forceHttps !== false, stripTracking: r.stripTracking !== false,
     clearOnProfileClose: !!r.clearOnProfileClose,
     permissions: Object.fromEntries(PERMISSION_KEYS.map(k =>
       [k, perms[k] === 'deny' ? 'deny' : 'ask'])) };
@@ -109,7 +110,9 @@ function cleanSettings(raw) {
     theme: pick(r.theme, ['dark', 'light', 'system'], 'dark'),
     density: pick(r.density, ['comfortable', 'compact'], 'comfortable'),
     fontScale: pick(Number(r.fontScale), [90, 100, 110, 125], 100),
-    showSidebar: r.showSidebar !== false,
+    // Lateral auto-hide (pedido Daniel 2027-01-01): some sozinha, aparece
+    // no hover da borda e com painel aberto. Fixada só se ele fixar.
+    sidebarPinned: r.sidebarPinned === true,
     newTabBookmarks: r.newTabBookmarks !== false,
     newTabRecents: r.newTabRecents !== false,
     searchEngine: pick(r.searchEngine, ['duckduckgo', 'google', 'bing', 'brave'], 'duckduckgo'),
@@ -130,7 +133,7 @@ function makeProfile(name, color) {
     createdAt: Date.now(),
     tabs: [tab],
     activeTabId: tab.id,
-    bookmarks: [], history: [], extensions: [], trackerBlocking: true, privacy: defaultPrivacy(), groups: [], open: true,
+    bookmarks: [], history: [], extensions: [], notes: [], readingList: [], closedTabs: [], shieldExceptions: [], trackerBlocking: true, privacy: defaultPrivacy(), groups: [], open: true,
   };
 }
 function defaultState() {
@@ -156,12 +159,16 @@ function sanitize(state) {
       url: /^(https?:|file:)/i.test(String(t.url || '')) || t.url === HOME ? String(t.url).slice(0, 4096) : HOME, title: String(t.title || 'Nova aba').slice(0, 200),
       zoom: Math.min(3, Math.max(0.25, Number(t.zoom) || 1)), lastActiveAt: Number(t.lastActiveAt) || Date.now(), pinned: !!t.pinned,
       groupId: t.groupId ? String(t.groupId).slice(0, 64) : null,
-      favicon: sanitizeIconUrl(t.favicon), icon: sanitizeIconUrl(t.icon),
+      favicon: sanitizeIconUrl(t.favicon), icon: sanitizeIconUrl(t.icon), assistantName: t.assistantName?String(t.assistantName).slice(0,40):null,
     }));
     const list = (v, max) => Array.isArray(v) ? v.slice(0, max) : [];
     p.bookmarks = list(p.bookmarks, 2000).filter(b => b && /^https?:/i.test(String(b.url || ''))).map(b => ({ url: String(b.url).slice(0,4096), title: String(b.title||b.url).slice(0,200), at: Number(b.at)||0 }));
     p.history = list(p.history, 1000).filter(h => h && /^https?:/i.test(String(h.url || ''))).map(h => ({ url: String(h.url).slice(0,4096), title: String(h.title||h.url).slice(0,200), at: Number(h.at)||0 }));
     p.extensions = list(p.extensions, 100).filter(e => e && e.id && e.path).map(e => ({ id:String(e.id).slice(0,64), name:String(e.name||e.id).slice(0,120), version:String(e.version||'').slice(0,30), path:String(e.path).slice(0,1024), source:String(e.source||'local').slice(0,30) }));
+    p.notes=list(p.notes,500).filter(n=>n&&n.id).map(n=>({id:String(n.id).slice(0,64),text:String(n.text||'').slice(0,5000),at:Number(n.at)||0}));
+    p.readingList=list(p.readingList,1000).filter(b=>b&&/^https?:/i.test(String(b.url||''))).map(b=>({url:String(b.url).slice(0,4096),title:String(b.title||b.url).slice(0,200),at:Number(b.at)||0,read:!!b.read}));
+    p.closedTabs=list(p.closedTabs,50).filter(b=>b&&/^(https?:|file:)/i.test(String(b.url||''))).map(b=>({url:String(b.url).slice(0,4096),title:String(b.title||b.url).slice(0,200),at:Number(b.at)||0}));
+    p.shieldExceptions=list(p.shieldExceptions,500).map(x=>String(x).toLowerCase().slice(0,253)).filter(Boolean);
     p.trackerBlocking = p.trackerBlocking !== false;
     p.privacy = cleanPrivacy(p.privacy);
     const gseen = new Set();
@@ -394,6 +401,7 @@ class Store {
     const p = found.profile;
     const i = p.tabs.findIndex(t => t.id === tabId);
     const gid = p.tabs[i].groupId;
+    if(/^(https?:|file:)/i.test(p.tabs[i].url||'')){p.closedTabs=p.closedTabs||[];p.closedTabs.unshift({url:p.tabs[i].url,title:p.tabs[i].title,at:Date.now()});p.closedTabs=p.closedTabs.slice(0,50);}
     p.tabs.splice(i, 1);
     if (gid && !p.tabs.some(t => t.groupId === gid)) p.groups = p.groups.filter(g => g.id !== gid);
     if (p.activeTabId === tabId)
@@ -404,6 +412,12 @@ class Store {
     this._pruneOrder();
     this.save(); return true;
   }
+  restoreClosedTab(profileId){const p=this.profile(profileId);if(!p||!(p.closedTabs||[]).length)return null;const c=p.closedTabs.shift();const t=this.addTab(p.id,c.url);t.title=c.title;this.save();return t;}
+  addNote(profileId,text){const p=this.profile(profileId);if(!p||!String(text||'').trim())return null;const n={id:newId(),text:String(text).trim().slice(0,5000),at:Date.now()};p.notes.unshift(n);this.save();return n;}
+  removeNote(profileId,id){const p=this.profile(profileId);if(p){p.notes=p.notes.filter(n=>n.id!==id);this.save();}}
+  toggleReading(profileId,url,title){const p=this.profile(profileId);if(!p||!/^https?:/i.test(url||''))return false;const i=p.readingList.findIndex(x=>x.url===url);if(i>=0)p.readingList.splice(i,1);else p.readingList.unshift({url:String(url).slice(0,4096),title:String(title||url).slice(0,200),at:Date.now(),read:false});this.save();return i<0;}
+  removeReading(profileId,url){const p=this.profile(profileId);if(p){p.readingList=p.readingList.filter(x=>x.url!==url);this.save();}}
+  toggleShieldException(profileId,host){const p=this.profile(profileId);if(!p||!host)return false;const h=String(host).toLowerCase();const i=p.shieldExceptions.indexOf(h);if(i>=0)p.shieldExceptions.splice(i,1);else p.shieldExceptions.push(h);this.save();return i<0;}
   setActiveTab(profileId, tabId) {
     const found = this.findTab(tabId); if (!found) return false;
     found.profile.open = true;
@@ -421,6 +435,7 @@ class Store {
     if (patch.pinned != null) t.pinned = !!patch.pinned;
     if ('favicon' in patch) t.favicon = sanitizeIconUrl(patch.favicon);
     if ('icon' in patch) t.icon = sanitizeIconUrl(patch.icon);
+    if ('assistantName' in patch) t.assistantName = patch.assistantName?String(patch.assistantName).slice(0,40):null;
     this.save();
   }
 
