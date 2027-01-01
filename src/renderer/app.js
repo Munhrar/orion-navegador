@@ -41,16 +41,12 @@ function bindPressAction(control, action) {
   });
   return control;
 }
-// Ícones dos produtos Orion: mesmo desenho/gradiente da marca (roxo→ciano,
-// detalhe laranja), um glifo por produto — estilo barra lateral do Brave.
+// Ícones da barra lateral: Merlin mantém a marca Merlin; os demais painéis
+// usam o ícone oficial da identidade visual Orion (icon.png = brand 128).
 const PANEL_SVG = {
   // Merlin Driver: marca real do projeto (M ciano->roxo, órbita e estrela,
   // de merlin-drive/brand/merlin-driver-icon.svg), adaptada ao botão.
   merlin: '<svg viewBox="0 0 1024 1024"><defs><linearGradient id="mbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#06112f"/><stop offset=".52" stop-color="#231f74"/><stop offset="1" stop-color="#5b218f"/></linearGradient><linearGradient id="mmark" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#22e1ff"/><stop offset=".55" stop-color="#7c8cff"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><rect width="1024" height="1024" rx="228" fill="url(#mbg)"/><path d="M159 514 A362 252 -13 1 0 736 287" fill="none" stroke="#7dd3fc" stroke-opacity=".52" stroke-width="24" stroke-linecap="round"/><path d="M312 692 V362 L512 578 L712 362 V692" fill="none" stroke="url(#mmark)" stroke-width="98" stroke-linecap="round" stroke-linejoin="round"/><path d="M756 190 L768 240 L818 252 L768 264 L756 314 L744 264 L694 252 L744 240 Z" fill="#ffffff"/></svg>',
-  // Orion PDF Edit: documento Orion com dobra, faixa PDF e lápis de edição.
-  pdf: '<svg viewBox="0 0 24 24"><path d="M6 2.5h7L18.5 8v13.5h-12.5z" fill="#2c1e4d" stroke="#8b5cf6" stroke-width="1.8" stroke-linejoin="round"/><path d="M13 2.5V8h5.5" fill="none" stroke="#06b6d4" stroke-width="1.8" stroke-linejoin="round"/><rect x="7.6" y="10.2" width="7.4" height="3.4" rx="1" fill="#f97316"/><text x="11.3" y="12.9" font-size="2.7" font-weight="800" fill="#1c0f02" text-anchor="middle" font-family="system-ui,sans-serif">PDF</text><path d="M14.8 20.8l4.7-4.7 1.7 1.7-4.7 4.7-2.3.6z" fill="#06b6d4"/></svg>',
-  // Criador de Currículos: folha com foto/perfil e linhas do currículo.
-  curriculos: '<svg viewBox="0 0 24 24"><path d="M6 2.5h8L19 7.5v14H6z" fill="#2c1e4d" stroke="#06b6d4" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 2.5v5h5" fill="none" stroke="#8b5cf6" stroke-width="1.8" stroke-linejoin="round"/><circle cx="10" cy="10.4" r="2.1" fill="none" stroke="#f97316" stroke-width="1.7"/><path d="M6.9 15.2c.7-1.7 1.8-2.5 3.1-2.5s2.4.8 3.1 2.5" fill="none" stroke="#f97316" stroke-width="1.7" stroke-linecap="round"/><path d="M15.4 9.6h1.9M15.4 12.4h1.9M8.6 18.2h6.8M8.6 20.2h4.6" stroke="#c9b8ff" stroke-width="1.6" stroke-linecap="round"/></svg>',
 };
 const fmtBytes = (n) => !n ? '0 B' : n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB' : (n/1048576).toFixed(1) + ' MB';
 
@@ -99,9 +95,7 @@ function render(s) {
     edit.setAttribute('aria-label', edit.title);
     bindPressAction(edit, () => window.orion.openProfileModal(p.id, 'edit'));
     const closeProfile = el('button', 'profile-close', '×'); closeProfile.type = 'button';
-    closeProfile.title = onlyProfile
-      ? 'Fechar perfil ' + p.name + ' e o Orion (preserva login e dados)'
-      : 'Fechar perfil ' + p.name + ' (preserva login e dados)';
+    closeProfile.title = 'Fechar perfil ' + p.name + ' (preserva login e dados; o Orion continua aberto)';
     closeProfile.setAttribute('aria-label', closeProfile.title);
     bindPressAction(closeProfile, () =>
       window.orion.closeProfile(p.id).then(render).catch(() => window.orion.getState().then(render).catch(() => {})));
@@ -128,7 +122,8 @@ function render(s) {
   $('sidebar').replaceChildren(...s.panels.map(p => {
     const b = el('button', 'panel-btn' + (s.openPanelId === p.id ? ' active' : '') + (p.kind === 'reserved' ? ' reserved' : ''));
     const icon = el('span', 'panel-icon'); icon.setAttribute('aria-hidden', 'true');
-    icon.innerHTML = PANEL_SVG[p.id] || PANEL_SVG.orion; // identidade Orion, sem emoji/texto
+    if (PANEL_SVG[p.id]) icon.innerHTML = PANEL_SVG[p.id]; // Merlin: marca própria
+    else { const img = el('img', 'panel-orion-icon'); img.src = 'icon.png'; img.alt = ''; icon.append(img); } // demais: identidade visual Orion oficial (brand/orion-navegador-icon-128.png)
     b.append(icon);
     b.title = p.name + (p.kind === 'reserved' ? ' — ainda em produção' : ' — abrir painel');
     b.setAttribute('aria-label', b.title);
